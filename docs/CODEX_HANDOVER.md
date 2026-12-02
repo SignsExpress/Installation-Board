@@ -1,5 +1,13 @@
 # Codex Handover
 
+## Staff Events — 2 December 2026
+
+New `/staff-events` module appears in desktop/mobile navigation and both home dashboards for signed-in portal users. The existing permissions manager (Matt) can post events with title/date and optional UK time, location and details, edit events, inspect staff reply lists/counts (Coming, Not coming, Not replied), and cancel events with confirmation. Staff see the same event cards with their own Coming / Not coming buttons and may change their reply. Names/reply lists and management actions are organiser-only. Upcoming is the default; All events includes past/cancelled events. Refresh reloads the current list.
+
+`server/staff-events.js` mounts behind portal session authentication. Writes use the authenticated user ID, validate event revisions to reject stale forms, serialize mutations and preserve replies on edits/cancellation. Data is stored independently in `staff-events.local.json` beside DATA_FILE on the persistent disk, with atomic replacement and backups. No jobs/users data changes or live test events are included. Customer shared-password sessions cannot access the module.
+
+Validation: production build and server syntax checks pass. Five API tests cover authentication/organiser enforcement, identity spoofing, concurrent and changed replies, restart persistence, edits, stale versions, cancellation, validation, backups and corrupt-file protection. Browser QA uses isolated temporary users/data to verify organiser creation, both dashboard/navigation entry points, staff controls, saved responses after reload and changing answers.
+
 ## Render memory crashes — 2 December 2026
 
 Render runtime logs confirmed repeated exit 134 crashes with `JavaScript heap out of memory`, including 08:38 UTC. The live `/var/data/jobs.json` was 241 MB; WIP autosaves repeatedly pushed RSS above 2 GB while the service had a 4 GB memory allowance. Full-store JSON stringify/UTF-8 conversion, re-reading/parsing the previous file for every write, and overlapping cold reads amplified memory use.

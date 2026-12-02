@@ -1,6 +1,7 @@
 const express = require("express");
 const { createGosRouter } = require("./gos/router.cjs");
 const { createStaffHistoryRouter } = require("./staff-history");
+const { createStaffEventsRouter } = require("./staff-events");
 const cors = require("cors");
 const webPush = require("web-push");
 const nodemailer = require("nodemailer");
@@ -13264,6 +13265,12 @@ function createServer() {
   app.get("/healthz", (request, response) => {
     response.json({ ok: true });
   });
+
+  app.use("/api/staff-events", createStaffEventsRouter({
+    dataDir: path.dirname(getDataFile()),
+    canManage: canManagePermissions,
+    getUsers: async () => (await readUsersStore()).users.map(({ id, displayName }) => ({ id, displayName }))
+  }));
 
   app.use("/api/staff-history", createStaffHistoryRouter({
     dataDir: path.dirname(getDataFile()),

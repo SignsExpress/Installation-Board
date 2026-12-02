@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import IrelandDelivery from "./ireland/IrelandDelivery";
 import StaffHistory from "./StaffHistory";
+import StaffEvents from "./StaffEvents";
 import InstallerDirectoryHost from "./installer/InstallerDirectoryHostV2";
 import { ScoutsAdminOrders, ScoutsCustomerPortal } from "./scouts/ScoutsPortal";
 
@@ -3018,6 +3019,7 @@ function MainNavBar({
     { key: "design-board", label: "Design Board", path: designBoardPath, allowed: designBoardAllowed },
     { key: "attendance", label: "Attendance", path: attendancePath, allowed: attendanceAllowed },
     { key: "holidays", label: "Holidays", path: holidaysPath, allowed: holidaysAllowed },
+    { key: "staff-events", label: "Staff Events", path: "/staff-events", allowed: true },
     { key: "mileage", label: "Mileage", path: mileagePath, allowed: mileageAllowed },
     { key: "order-panels", label: "Order Panels", path: orderPanelsPath, allowed: orderPanelsAllowed },
     { key: "ireland-delivery", label: "Ireland Delivery", path: "/ireland-delivery", allowed: true },
@@ -4135,6 +4137,7 @@ function HostLandingPage({
 
   const adminCards = [
     currentUser?.canManagePermissions ? <HostLaunchCard key="staff-history" icon="attendance" label="Staff History" description="Private staff records and charts" onClick={() => goTo("/staff-history")} /> : null,
+    <HostLaunchCard key="staff-events" icon="holidays" label="Staff Events" description="What’s on and who’s coming" onClick={() => goTo("/staff-events")} />,
     canAccessAttendance(currentUser) ? <HostLaunchCard key="attendance" icon="attendance" label="Attendance" description="Clocking and records" onClick={() => goTo("/attendance")} /> : null,
     canAccessHolidays(currentUser) ? <HostLaunchCard key="holidays" icon="holidays" label="Holidays" description="Requests and calendar" onClick={() => goTo("/holidays")} /> : null,
     canAccessMileage(currentUser) ? <HostLaunchCard key="mileage" icon="mileage" label="Mileage" description="Claims and journeys" onClick={() => goTo("/mileage")} /> : null
@@ -4244,6 +4247,7 @@ function ClientLandingPage({
   ].filter(Boolean);
 
   const adminCards = [
+    <HostLaunchCard key="staff-events" icon="holidays" label="Staff Events" description="What’s on and who’s coming" onClick={() => goTo("/staff-events")} />,
     canAccessAttendance(currentUser) ? <HostLaunchCard key="attendance" icon="attendance" label="Attendance" description="Clocking and records" onClick={() => goTo("/attendance")} /> : null,
     canAccessHolidays(currentUser) ? <HostLaunchCard key="holidays" icon="holidays" label="Holidays" description="Requests and calendar" onClick={() => goTo("/holidays")} /> : null,
     canAccessMileage(currentUser) ? <HostLaunchCard key="mileage" icon="mileage" label="Mileage" description="Claims and journeys" onClick={() => goTo("/mileage")} /> : null
@@ -21327,6 +21331,7 @@ export default function App() {
   const isInstallerRoute = pathname.startsWith("/installer");
   const isAttendanceRoute = pathname.startsWith("/attendance");
   const isStaffHistoryRoute = pathname === "/staff-history" || pathname === "/staff-history/";
+  const isStaffEventsRoute = pathname === "/staff-events" || pathname === "/staff-events/";
   const isHolidaysRoute = pathname.startsWith("/holidays");
   const isMileageRoute = pathname.startsWith("/mileage");
   const isMaterialsRoute = pathname.startsWith("/materials");
@@ -21914,7 +21919,7 @@ export default function App() {
   }, [attendanceMonthId, currentUser, showAttendance]);
 
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser || isStaffEventsRoute) return;
     const nextHomePath = getHomePathForUser(currentUser);
     const nextBoardPath = getBoardPathForUser(currentUser);
     const nextDesignBoardPath = getDesignBoardPathForUser(currentUser);
@@ -22028,7 +22033,7 @@ export default function App() {
     if ((isFilteringRoute || isClientFilteringRoute) && nextFilteringPath !== window.location.pathname) {
       window.location.replace(nextFilteringPath);
     }
-  }, [currentUser, isClientRoute, isClientBoardRoute, isClientDesignBoardRoute, isClientFilteringRoute, isClientRamsRoute, isInstallerRoute, isBoardRoute, isMorningMeetingRoute, isWipRoute, isMustangRoute, isDesignBoardRoute, isFilteringRoute, isAttendanceRoute, isHolidaysRoute, isMileageRoute, isMaterialsRoute, isOrderPanelsRoute, isIrelandDeliveryRoute, isVanEstimatorRoute, isSocialPostRoute, isDescriptionPullRoute, isCoreBridgeExplorerRoute, isCreditApplicationRoute, isTvInstallsRoute, isProFormaRoute, isClientProFormaRoute, isRamsRoute, isRamsLogicRoute, isNotificationsRoute, hostShellMode]);
+  }, [currentUser, isStaffEventsRoute, isClientRoute, isClientBoardRoute, isClientDesignBoardRoute, isClientFilteringRoute, isClientRamsRoute, isInstallerRoute, isBoardRoute, isMorningMeetingRoute, isWipRoute, isMustangRoute, isDesignBoardRoute, isFilteringRoute, isAttendanceRoute, isHolidaysRoute, isMileageRoute, isMaterialsRoute, isOrderPanelsRoute, isIrelandDeliveryRoute, isVanEstimatorRoute, isSocialPostRoute, isDescriptionPullRoute, isCoreBridgeExplorerRoute, isCreditApplicationRoute, isTvInstallsRoute, isProFormaRoute, isClientProFormaRoute, isRamsRoute, isRamsLogicRoute, isNotificationsRoute, hostShellMode]);
 
   useEffect(() => {
     if (!currentUser || !showBoard) return undefined;
@@ -24083,6 +24088,10 @@ export default function App() {
         </div>
       </div>
     );
+  }
+
+  if (currentUser && isStaffEventsRoute) {
+    return <StaffEvents navigation={<MainNavBar currentUser={currentUser} active="staff-events" onLogout={handleLogout} notifications={notifications} />} />;
   }
 
   if (isStaffHistoryRoute) {

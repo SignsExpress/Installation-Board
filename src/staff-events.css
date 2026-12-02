@@ -1,0 +1,55 @@
+.staff-events-page { max-width: 1450px; }
+.staff-events-panel { padding: 24px; }
+.staff-events-heading, .staff-events-toolbar, .staff-event-top, .staff-events-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.staff-events-heading { margin-bottom: 22px; }
+.staff-events-heading h1 { margin: 5px 0 7px; font-size: 28px; }
+.staff-events-heading p, .staff-events-toolbar, .staff-events-empty p { color: #64748b; font-size: 14px; }
+.staff-events-heading p { margin: 0; }
+.staff-events-eyebrow { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; font-weight: 700; color: #536984; }
+.staff-events-actions { justify-content: flex-start; }
+.staff-events-panel button { min-height: 38px; font: inherit; font-size: 13px; font-weight: 650; border: 1px solid #ced8e5; border-radius: 8px; padding: 8px 14px; color: #243b58; background: #f8fafc; cursor: pointer; }
+.staff-events-panel button:hover:not(:disabled) { background: #edf2f8; }
+.staff-events-panel button:disabled { opacity: .55; cursor: default; }
+.staff-events-panel button:focus-visible { outline: 3px solid #8bb9eb; outline-offset: 2px; }
+.staff-events-heading .staff-events-actions button:last-child:not(:first-child), .staff-events-editor button[type="submit"] { background: #172d49; border-color: #172d49; color: white; }
+.staff-events-toolbar { padding: 14px 0; border-top: 1px solid #e2e8f0; margin-bottom: 5px; }
+.staff-events-filters { display: flex; gap: 6px; }
+.staff-events-panel .staff-events-filters button[aria-pressed="true"] { background: #172d49; border-color: #172d49; color: white; }
+.staff-events-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.staff-event-card { border: 1px solid #dde5ef; border-radius: 15px; padding: 20px; background: #fff; box-shadow: 0 3px 12px #172d4906; min-width: 0; overflow-wrap: anywhere; }
+.staff-event-card h2 { font-size: 20px; margin: 15px 0 10px; }
+.staff-event-date { color: #243b58; font-weight: 650; font-size: 14px; }
+.staff-event-location { font-size: 14px; color: #64748b; }
+.staff-event-description { white-space: pre-wrap; font-size: 14px; line-height: 1.6; color: #475569; }
+.staff-event-status { display: inline-flex; border-radius: 20px; padding: 5px 10px; font-size: 11px; font-weight: 750; background: #f1f5f9; color: #526176; }
+.staff-event-status.coming { background: #e5f6ed; color: #187349; }
+.staff-event-status.not-coming, .staff-event-status.cancelled { background: #fff0ee; color: #a64038; }
+.staff-event-past { font-size: 12px; color: #64748b; }
+.staff-event-counts { display: flex; gap: 16px; flex-wrap: wrap; padding: 15px 0; margin-top: 16px; border-top: 1px solid #edf1f6; color: #64748b; font-size: 12px; }
+.staff-event-counts strong { font-size: 17px; color: #243b58; }
+.staff-event-rsvp, .staff-event-manage { display: flex; gap: 8px; flex-wrap: wrap; }
+.staff-event-rsvp button { flex: 1; }
+.staff-events-panel .staff-event-rsvp .coming[aria-pressed="true"] { background: #187349; border-color: #187349; color: #fff; }
+.staff-events-panel .staff-event-rsvp .not-coming[aria-pressed="true"] { background: #a64038; border-color: #a64038; color: #fff; }
+.staff-event-responses { margin-top: 18px; border-top: 1px solid #edf1f6; padding-top: 14px; font-size: 13px; }
+.staff-event-responses summary { cursor: pointer; font-weight: 650; color: #243b58; }
+.staff-event-responses h3 { font-size: 12px; margin: 16px 0 5px; }
+.staff-event-responses p { color: #64748b; margin: 0; line-height: 1.6; }
+.staff-event-manage { margin-top: 14px; }
+.staff-event-manage button { font-size: 12px; }
+.staff-event-card.is-cancelled { background: #fafbfc; }
+.staff-events-empty { text-align: center; padding: 60px 20px; background: #f8fafc; border-radius: 15px; border: 1px dashed #d5dfea; }
+.staff-events-empty h2 { font-size: 19px; }
+.staff-events-editor { background: #f8fafc; border: 1px solid #dce5ef; border-radius: 14px; padding: 20px; margin: 20px 0; }
+.staff-events-editor h2 { margin: 0 0 18px; font-size: 19px; }
+.staff-events-fields { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 14px; margin-bottom: 16px; }
+.staff-events-fields label { display: flex; flex-direction: column; gap: 7px; font-size: 13px; font-weight: 650; color: #334155; }
+.staff-events-fields label small { font-weight: 400; color: #64748b; }
+.staff-events-fields input, .staff-events-fields textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 10px; border: 1px solid #ccd6e3; border-radius: 8px; font: inherit; background: #fff; }
+.staff-events-fields .staff-events-description-field { grid-column: 1 / -1; }
+.staff-events-confirm { border: 0; border-radius: 16px; padding: 0; max-width: min(440px, calc(100% - 32px)); }
+.staff-events-confirm::backdrop { background: #172d4970; }
+.staff-events-confirm > div { background: white; padding: 26px; border-radius: 16px; max-width: 440px; width: 100%; box-sizing: border-box; }
+.staff-events-confirm h2 { font-size: 20px; overflow-wrap: anywhere; }
+.staff-events-confirm p { font-size: 14px; color: #64748b; line-height: 1.6; }
+@media (max-width: 760px) { .staff-events-panel { padding: 16px; } .staff-events-grid { grid-template-columns: 1fr; } .staff-events-fields { grid-template-columns: 1fr; } .staff-event-card { padding: 16px; } .staff-events-heading h1 { font-size: 25px; } }
