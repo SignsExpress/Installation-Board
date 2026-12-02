@@ -1,5 +1,13 @@
 # Codex Handover
 
+## Render memory crashes — 2 December 2026
+
+Render runtime logs confirmed repeated exit 134 crashes with `JavaScript heap out of memory`, including 08:38 UTC. The live `/var/data/jobs.json` was 241 MB; WIP autosaves repeatedly pushed RSS above 2 GB while the service had a 4 GB memory allowance. Full-store JSON stringify/UTF-8 conversion, re-reading/parsing the previous file for every write, and overlapping cold reads amplified memory use.
+
+Board saves now stream JSON through an atomic temporary-file replacement, including chunked encoding of long strings. Backups and corruption protection remain. Save preparation runs inside the existing write queue. A fresh parsed cache supplies previous state with a separate saved notification list so push detection still works after in-place changes. Push subscription changes are compared against their pre-dispatch value and persisted. Concurrent cold reads share one load, and reads wait for pending writes instead of reloading during saves. No operational data was edited or committed.
+
+Validation: production build, both server syntax checks, and nine focused memory/WIP tests pass. The memory regression writes a 250 MB synthetic store in a child process limited to a 96 MB JavaScript heap; other checks cover Unicode chunk boundaries, failed-save preservation/temp cleanup, concurrent reads, WIP scheduling and import behaviour.
+
 Last updated: 11 June 2026
 
 This note is for continuing development from another computer or a fresh Codex window.

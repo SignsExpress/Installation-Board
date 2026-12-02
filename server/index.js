@@ -9,7 +9,7 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const zlib = require("node:zlib");
-const { snapshotFile, writeTextFileAtomically } = require("./backup-store");
+const { snapshotFile, writeTextFileAtomically, writeJsonFileAtomically } = require("./backup-store");
 const {
   bootstrapPasswordsFromEnv,
   createUser,
@@ -144,6 +144,7 @@ let coreBridgeRecentOrdersCache = { orders: [], updatedAt: "", lastSyncType: "" 
 let lastHighMemoryLogAt = 0;
 let lastMemorySnapshot = null;
 let boardStoreCache = null;
+let boardStoreReadPromise = null;
 let iglooUpdateQueue = Promise.resolve();
 
 function bytesToMegabytes(bytes = 0) {
@@ -1387,7 +1388,7 @@ function isBoardStoreCacheFresh(signature) {
 function setBoardStoreCache(store) {
   const signature = getBoardStoreFileSignature();
   if (!signature) return store;
-  boardStoreCache = { signature, store };
+  boardStoreCache = { signature, store, notifications: [...(store.notifications || [])] };
   return store;
 }
 
@@ -1827,6 +1828,18 @@ function ensureRequestsFile() {
 }
 
 async function readStore() {
+  // Wait for atomic saves, and share cold loads across simultaneous API requests.
+  await boardStoreWriteQueue.catch(() => {});
+  if (!boardStoreCorruptionError && isBoardStoreCacheFresh(getBoardStoreFileSignature())) {
+    return boardStoreCache.store;
+  }
+  if (!boardStoreReadPromise) {
+    boardStoreReadPromise = loadBoardStore().finally(() => { boardStoreReadPromise = null; });
+  }
+  return boardStoreReadPromise;
+}
+
+async function loadBoardStore() {
   ensureStoreFile();
   const signature = getBoardStoreFileSignature();
   if (!boardStoreCorruptionError && isBoardStoreCacheFresh(signature)) {
@@ -1934,9 +1947,7 @@ async function readStore() {
   }
 }
 
-async function writeStore(store) {
-  ensureStoreFile();
-  const dataFile = getDataFile();
+function prepareBoardStoreForSave(store) {
   const nextStore = {
     jobs: [...store.jobs].sort((left, right) => {
       if (left.date !== right.date) return left.date.localeCompare(right.date);
@@ -2031,19 +2042,26 @@ async function writeStore(store) {
       coreBridgeSync: sanitizeCoreBridgeSyncState(store.coreBridgeSync),
       holidayResetVersion: Number(store.holidayResetVersion || HOLIDAY_RESET_VERSION)
     };
-  if (boardStoreCorruptionError && fs.existsSync(dataFile)) {
-    try {
-      JSON.parse(await fsp.readFile(dataFile, "utf8"));
-      boardStoreCorruptionError = null;
-    } catch (error) {
-      throw boardStoreCorruptionError;
-    }
-  }
-  boardStoreWriteQueue = boardStoreWriteQueue
-    .catch(() => {})
-    .then(async () => {
-      const previousRaw = fs.existsSync(dataFile) ? await fsp.readFile(dataFile, "utf8") : "";
-      const previousStore = safeParseStoreJson(previousRaw) || createEmptyBoardStore();
+  return nextStore;
+}
+
+async function writeStore(store) {
+  boardStoreWriteQueue = boardStoreWriteQueue.catch(() => {}).then(async () => {
+      ensureStoreFile();
+      const dataFile = getDataFile();
+      const nextStore = prepareBoardStoreForSave(store);
+      if (boardStoreCorruptionError && fs.existsSync(dataFile)) {
+        try {
+          JSON.parse(await fsp.readFile(dataFile, "utf8"));
+          boardStoreCorruptionError = null;
+        } catch (error) {
+          throw boardStoreCorruptionError;
+        }
+      }
+      // Reuse the parsed store; re-reading 241 MB on every autosave multiplies heap use.
+      const previousStore = isBoardStoreCacheFresh(getBoardStoreFileSignature())
+        ? { ...boardStoreCache.store, notifications: boardStoreCache.notifications }
+        : (fs.existsSync(dataFile) ? safeParseStoreJson(await fsp.readFile(dataFile, "utf8")) : null) || createEmptyBoardStore();
       if (store.igloo === undefined && previousStore.igloo !== undefined) {
         nextStore.igloo = sanitizeIglooTracker(previousStore.igloo);
       }
@@ -2054,10 +2072,12 @@ async function writeStore(store) {
         nextStore.coreBridgeSync = sanitizeCoreBridgeSyncState(previousStore.coreBridgeSync);
       }
       await snapshotFile(dataFile, "jobs-store");
-      await writeTextFileAtomically(dataFile, `${JSON.stringify(nextStore, null, 2)}\n`);
+      await writeJsonFileAtomically(dataFile, nextStore);
+      const savedSubscriptions = JSON.stringify(nextStore.pushSubscriptions || []);
+      setBoardStoreCache(nextStore);
       const updatedStore = await dispatchPushNotifications(previousStore, nextStore);
-      if (JSON.stringify(updatedStore.pushSubscriptions || []) !== JSON.stringify(nextStore.pushSubscriptions || [])) {
-        await writeTextFileAtomically(dataFile, `${JSON.stringify(updatedStore, null, 2)}\n`);
+      if (JSON.stringify(updatedStore.pushSubscriptions || []) !== savedSubscriptions) {
+        await writeJsonFileAtomically(dataFile, updatedStore);
       }
       boardStoreCorruptionError = null;
       setBoardStoreCache(updatedStore);

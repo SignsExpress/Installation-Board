@@ -1,6 +1,71 @@
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
+const { Readable } = require("node:stream");
+const { pipeline } = require("node:stream/promises");
+
+// Serialize containers incrementally: the live store can be hundreds of MB.
+// Never flatten the whole document into a string or UTF-8 buffer.
+function* jsonTokens(value, ancestors = new Set(), key = "") {
+  if (value && typeof value.toJSON === "function") value = value.toJSON(key);
+  if (typeof value === "string") {
+    yield '"';
+    for (let offset = 0; offset < value.length;) {
+      let end = Math.min(offset + 16384, value.length);
+      const last = value.charCodeAt(end - 1);
+      if (end < value.length && last >= 0xd800 && last <= 0xdbff) end--;
+      yield JSON.stringify(value.slice(offset, end)).slice(1, -1);
+      offset = end;
+    }
+    yield '"';
+    return;
+  }
+  if (value === null || typeof value !== "object") {
+    yield JSON.stringify(value) ?? "null";
+    return;
+  }
+  if (ancestors.has(value)) throw new TypeError("Converting circular structure to JSON");
+  ancestors.add(value);
+  const array = Array.isArray(value);
+  yield array ? "[" : "{";
+  let separator = "";
+  for (const entryKey of array ? value.keys() : Object.keys(value)) {
+    const entry = value[entryKey];
+    if (!array && ["undefined", "function", "symbol"].includes(typeof entry)) continue;
+    yield separator;
+    if (!array) yield `${JSON.stringify(entryKey)}:`;
+    yield* jsonTokens(entry, ancestors, String(entryKey));
+    separator = ",";
+  }
+  yield array ? "]" : "}";
+  ancestors.delete(value);
+}
+
+function* jsonChunks(value) {
+  let chunk = "";
+  for (const token of jsonTokens(value)) {
+    // Avoid splitting UTF-16 surrogate pairs between independently encoded chunks.
+    if (chunk.length + token.length > 65536 && chunk) {
+      yield chunk;
+      chunk = "";
+    }
+    chunk += token;
+  }
+  if (chunk) yield chunk;
+  yield "\n";
+}
+
+async function writeJsonFileAtomically(targetFile, value) {
+  const directory = path.dirname(targetFile);
+  const tempFile = path.join(directory, `.${path.basename(targetFile)}.${process.pid}.${require("node:crypto").randomUUID()}.tmp`);
+  await fsp.mkdir(directory, { recursive: true });
+  try {
+    await pipeline(Readable.from(jsonChunks(value), { objectMode: false }), fs.createWriteStream(tempFile, { encoding: "utf8", flags: "wx" }));
+    await fsp.rename(tempFile, targetFile);
+  } finally {
+    await fsp.rm(tempFile, { force: true });
+  }
+}
 
 function toBackupStamp(date = new Date()) {
   const year = date.getFullYear();
@@ -56,5 +121,6 @@ async function writeTextFileAtomically(targetFile, content) {
 
 module.exports = {
   snapshotFile,
+  writeJsonFileAtomically,
   writeTextFileAtomically
 };
