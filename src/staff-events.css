@@ -52,4 +52,31 @@
 .staff-events-confirm > div { background: white; padding: 26px; border-radius: 16px; max-width: 440px; width: 100%; box-sizing: border-box; }
 .staff-events-confirm h2 { font-size: 20px; overflow-wrap: anywhere; }
 .staff-events-confirm p { font-size: 14px; color: #64748b; line-height: 1.6; }
+.staff-events-invites { border: 1px solid #dce5ef; border-radius: 10px; padding: 15px; margin: 18px 0; }
+.staff-events-invites legend, .staff-events-private-editor h3 { font-size: 14px; font-weight: 750; color: #243b58; }
+.staff-events-choice { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; margin: 6px 18px 6px 0; }
+.staff-events-choice input { width: 16px; height: 16px; margin: 0; accent-color: #172d49; }
+.staff-events-invites p, .staff-events-private-editor p { color: #64748b; font-size: 12px; line-height: 1.6; }
+.staff-events-staff-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); margin-top: 12px; }
+.staff-events-private-editor { border-bottom: 1px solid #dce5ef; padding: 0 0 18px; margin: 18px 0; }
+.staff-events-guest-input { display: flex; gap: 10px; align-items: end; margin-bottom: 10px; }
+.staff-events-guest-input label, .staff-events-notes-editor, .staff-events-capacity { display: flex; flex-direction: column; gap: 8px; font-size: 13px; font-weight: 650; }
+.staff-events-guest-input label { flex: 1; }
+.staff-events-guest-input input, .staff-events-notes-editor textarea, .staff-events-capacity input { font: inherit; border: 1px solid #ccd6e3; background: white; border-radius: 8px; padding: 10px; min-width: 0; }
+.staff-events-notes-editor { margin-bottom: 20px; }
+.staff-events-capacity { max-width: 220px; margin-top: 10px; }
+.staff-event-internal { background: #fffbeb; border: 1px solid #f3e4b5; border-radius: 9px; padding: 12px; margin-top: 16px; }
+.staff-event-internal h3 { margin: 0 0 6px; color: #786128; font-size: 12px; }
+.staff-event-internal p { margin: 0; white-space: pre-wrap; font-size: 13px; line-height: 1.6; }
+.staff-event-people { list-style: none; padding: 0; margin: 0; }
+.staff-event-people li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid #edf1f6; flex-wrap: wrap; }
+.staff-event-people li > div:first-child { display: flex; flex-direction: column; gap: 4px; }
+.staff-event-people small, .staff-event-people span { font-size: 11px; color: #64748b; }
+.staff-event-person-buttons { display: flex; gap: 5px; flex-wrap: wrap; }
+.staff-event-person-buttons button { font-size: 11px; padding: 6px 9px; min-height: 32px; }
+.staff-events-panel .staff-event-person-buttons .coming[aria-pressed="true"] { background: #187349; border-color: #187349; color: white; }
+.staff-events-panel .staff-event-person-buttons .not-coming[aria-pressed="true"] { background: #a64038; border-color: #a64038; color: white; }
+.staff-event-spaces { color: #187349; background: #e5f6ed; border-radius: 8px; padding: 10px 12px; font-size: 13px; font-weight: 700; }
+.staff-event-spaces.is-full { background: #fff0ee; color: #a64038; }
+.staff-event-spaces small { display: block; margin-top: 4px; font-size: 11px; font-weight: 400; }
 @media (max-width: 760px) { .staff-events-panel { padding: 16px; } .staff-events-grid { grid-template-columns: 1fr; } .staff-events-fields { grid-template-columns: 1fr; } .staff-event-card { padding: 16px; } .staff-events-heading h1 { font-size: 25px; } }

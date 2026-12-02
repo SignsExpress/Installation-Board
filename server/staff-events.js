@@ -48,6 +48,34 @@ function createStaffEventsRouter({ dataDir, canManage, getUsers }) {
   function checkRevision(event, revision) {
     if (event.revision !== revision) fail(409, "This event has changed. Refresh Staff Events and try again.");
   }
+  const invited = (event, userId) => event.audience !== "selected" || (event.invitedUserIds || []).includes(userId);
+  const attendees = (event, users) => [...users.filter(user => invited(event, user.id)).map(user => user.id), ...(event.guests || []).map(guest => guest.id)];
+  const occupied = (event, users) => attendees(event, users).filter(id => event.responses?.[id]?.answer === "coming").length;
+  function checkSpace(event, users, personId) {
+    if (event.capacity && event.responses?.[personId]?.answer !== "coming" && occupied(event, users) >= event.capacity) fail(409, "This event is full. No spaces are currently available.");
+  }
+  function organiserDetails(body, previous, users) {
+    const audience = body.audience ?? previous?.audience ?? "all";
+    if (!["all", "selected"].includes(audience)) fail(400, "Choose who this event is available to.");
+    const ids = body.invitedUserIds ?? previous?.invitedUserIds ?? [];
+    if (!Array.isArray(ids) || ids.length > 1000 || ids.some(id => typeof id !== "string" || !users.some(user => user.id === id))) fail(400, "Choose valid staff members for this event.");
+    const incoming = body.guests ?? previous?.guests ?? [];
+    if (!Array.isArray(incoming) || incoming.length > 100) fail(400, "Add no more than 100 custom guests per event.");
+    const seen = new Set();
+    const guests = incoming.map(guest => {
+      const name = text(guest?.name, 160);
+      if (!name) fail(400, "Enter a name for each custom guest.");
+      const id = guest.id || `guest-${randomUUID()}`;
+      if (guest.id && !previous?.guests?.some(existing => existing.id === id)) fail(400, "This custom guest does not belong to the event.");
+      if (seen.has(id)) fail(400, "A custom guest was included more than once.");
+      seen.add(id);
+      return { id, name };
+    });
+    const rawCapacity = body.capacity === undefined ? previous?.capacity : body.capacity;
+    const capacity = rawCapacity === undefined || rawCapacity === null || rawCapacity === "" ? null : Number(rawCapacity);
+    if (capacity !== null && ((typeof rawCapacity !== "string" && typeof rawCapacity !== "number") || !Number.isInteger(capacity) || capacity < 1 || capacity > 10000)) fail(400, "Enter a whole number of available spaces between 1 and 10,000.");
+    return { audience, invitedUserIds: [...new Set(ids)], guests, internalNotes: text(body.internalNotes ?? previous?.internalNotes ?? "", 6000), capacity };
+  }
   router.use((req, res, next) => {
     res.set("Cache-Control", "private, no-store");
     if (!req.user?.id) return res.status(401).json({ error: "Sign in to see staff events." });
@@ -60,22 +88,28 @@ function createStaffEventsRouter({ dataDir, canManage, getUsers }) {
     const store = await read();
     const manage = canManage(req.user);
     const users = await getUsers();
-    const events = store.events.map(event => {
+    const events = store.events.filter(event => manage || invited(event, req.user.id)).map(event => {
       const responses = event.responses || {};
-      const people = users.map(user => ({ id: user.id, name: user.displayName, response: responses[user.id]?.answer || "pending" }));
+      const people = [
+        ...users.filter(user => invited(event, user.id)).map(user => ({ id: user.id, name: user.displayName, kind: "staff" })),
+        ...(event.guests || []).map(guest => ({ ...guest, kind: "guest" }))
+      ].map(person => ({ ...person, response: responses[person.id]?.answer || "pending" }));
       const counts = { coming: 0, "not-coming": 0, pending: 0 };
       people.forEach(person => { counts[person.response]++; });
-      const { responses: _private, ...publicEvent } = event;
-      return { ...publicEvent, myResponse: responses[req.user.id]?.answer || "pending", counts, ...(manage ? { people } : {}) };
+      // Explicit public fields keep organiser notes, invitation IDs and guest names off staff clients.
+      const publicEvent = Object.fromEntries(["id", "title", "date", "time", "location", "description", "revision", "status", "createdAt", "updatedAt"].map(key => [key, event[key]]));
+      return { ...publicEvent, capacity: event.capacity || null, spacesRemaining: event.capacity ? Math.max(0, event.capacity - counts.coming) : null, isInvited: invited(event, req.user.id), myResponse: responses[req.user.id]?.answer || "pending", counts,
+        ...(manage ? { people, audience: event.audience || "all", invitedUserIds: event.invitedUserIds || [], guests: event.guests || [], internalNotes: event.internalNotes || "" } : {}) };
     }).sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
-    res.json({ canManage: manage, events });
+    res.json({ canManage: manage, events, ...(manage ? { staff: users.map(({ id, displayName }) => ({ id, name: displayName })) } : {}) });
   }));
   router.post("/", manager, route(async (req, res) => {
     const input = details(req.body);
+    const users = await getUsers();
     const event = await mutate(store => {
       if (store.events.length >= 500) fail(400, "The event register is full. Contact the portal administrator.");
       const now = new Date().toISOString();
-      const event = { ...input, id: randomUUID(), revision: 1, status: "active", createdAt: now, updatedAt: now, createdBy: req.user.id, responses: {} };
+      const event = { ...input, ...organiserDetails(req.body, null, users), id: randomUUID(), revision: 1, status: "active", createdAt: now, updatedAt: now, createdBy: req.user.id, responses: {} };
       store.events.push(event);
       return event;
     });
@@ -83,11 +117,13 @@ function createStaffEventsRouter({ dataDir, canManage, getUsers }) {
   }));
   router.put("/:id", manager, route(async (req, res) => {
     const input = details(req.body);
+    const users = await getUsers();
     await mutate(store => {
       const event = find(store, req.params.id);
       checkRevision(event, req.body.revision);
       if (event.status === "cancelled") fail(409, "Cancelled events cannot be edited.");
-      Object.assign(event, input, { revision: event.revision + 1, updatedAt: new Date().toISOString() });
+      Object.assign(event, input, organiserDetails(req.body, event, users), { revision: event.revision + 1, updatedAt: new Date().toISOString() });
+      if (event.capacity && occupied(event, users) > event.capacity) fail(409, "There are already more people coming than this space limit. Update their attendance first or choose a higher limit.");
     });
     res.json({ ok: true });
   }));
@@ -104,12 +140,32 @@ function createStaffEventsRouter({ dataDir, canManage, getUsers }) {
   router.put("/:id/response", route(async (req, res) => {
     const answer = req.body?.answer;
     if (!["coming", "not-coming"].includes(answer)) fail(400, "Choose Coming or Not coming.");
+    const users = await getUsers();
+    await mutate(store => {
+      const event = find(store, req.params.id);
+      if (!invited(event, req.user.id)) fail(404, "Event not found.");
+      checkRevision(event, req.body.revision);
+      if (event.status !== "active") fail(409, "This event has been cancelled.");
+      if (answer === "coming") checkSpace(event, users, req.user.id);
+      event.responses ||= {};
+      event.responses[req.user.id] = { answer, updatedAt: new Date().toISOString() };
+    });
+    res.json({ ok: true });
+  }));
+  router.put("/:id/people/:personId/response", manager, route(async (req, res) => {
+    const answer = req.body?.answer;
+    if (!["coming", "not-coming", "pending"].includes(answer)) fail(400, "Choose a valid attendance response.");
+    const users = await getUsers();
     await mutate(store => {
       const event = find(store, req.params.id);
       checkRevision(event, req.body.revision);
       if (event.status !== "active") fail(409, "This event has been cancelled.");
+      const id = req.params.personId;
+      if (!users.some(user => user.id === id && invited(event, id)) && !(event.guests || []).some(guest => guest.id === id)) fail(404, "This person is not invited to the event.");
+      if (answer === "coming") checkSpace(event, users, id);
       event.responses ||= {};
-      event.responses[req.user.id] = { answer, updatedAt: new Date().toISOString() };
+      if (answer === "pending") delete event.responses[id];
+      else event.responses[id] = { answer, updatedAt: new Date().toISOString(), updatedBy: req.user.id };
     });
     res.json({ ok: true });
   }));

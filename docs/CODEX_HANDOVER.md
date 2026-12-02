@@ -1,5 +1,15 @@
 # Codex Handover
 
+## Staff Events invitations, guests, private notes and spaces — 2 December 2026
+
+Event editing now offers All staff / Selected staff only with individual checkboxes, custom guest names (including subcontractors), organiser-only internal notes and an optional total space limit. Uninvited users receive no event details and cannot reply, even with a known event ID. Legacy events remain available to all staff with unlimited spaces. Public API payloads use an explicit field allowlist; notes, invitation IDs, guest names and the staff directory are returned only to Matt through the existing organiser check.
+
+People and attendance expands to individual staff/custom guest rows with Coming, Not coming and Clear controls. Organiser assignments count as attendance; invited staff can still change their own reply. Custom guests have stable event-specific IDs and need no portal accounts. Only invited staff and the event's current custom guests contribute to totals. Event edits preserve existing replies/private fields when omitted.
+
+Optional spaces are first come, first served. Coming consumes one space; Not coming/Clear releases it. Capacity enforcement runs inside the serialized write transaction for both staff replies and organiser assignments, preventing simultaneous bookings of the last seat. Idempotent Coming replies keep their seat. Capacity/invitation edits that would exceed the limit are rejected without writing. Fully booked events disable new Coming selections; Refresh retrieves newly available spaces. No waitlist is introduced.
+
+Validation: build, server syntax checks and ten API tests pass, including restricted visibility/write access, private-field exclusion, guest identity validation, organiser controls, restart persistence, concurrent last-seat claims, releasing spaces, reducing limits and legacy compatibility. Isolated browser QA covers selecting staff, adding guests/notes/limits, staff and guest assignment, fully-booked controls, releasing a space and the invited staff view without private notes/guest names. No live operational data or test events were changed.
+
 ## Staff Events — 2 December 2026
 
 New `/staff-events` module appears in desktop/mobile navigation and both home dashboards for signed-in portal users. The existing permissions manager (Matt) can post events with title/date and optional UK time, location and details, edit events, inspect staff reply lists/counts (Coming, Not coming, Not replied), and cancel events with confirmation. Staff see the same event cards with their own Coming / Not coming buttons and may change their reply. Names/reply lists and management actions are organiser-only. Upcoming is the default; All events includes past/cancelled events. Refresh reloads the current list.
