@@ -161,3 +161,27 @@ test("invalid invitations, guests, private notes and capacities do not save", ()
   }
   assert.equal((await req()).body.events.length, 0);
 }));
+
+test("invited staff see confirmed names only; excluded staff see no event or attendee names", () => fixture(async ({ req }) => {
+  const { body: { id } } = await req("", { ...event, audience: "selected", invitedUserIds: ["one", "two"], guests: [{ name: "Confirmed guest" }, { name: "Declined guest" }, { name: "Unanswered guest" }], internalNotes: "PRIVATE notes" });
+  const guests = (await req()).body.events[0].guests;
+  await req(`/${id}/people/one/response`, { answer: "coming", revision: 1 }, "owner", "PUT");
+  await req(`/${id}/people/${guests[0].id}/response`, { answer: "coming", revision: 1 }, "owner", "PUT");
+  await req(`/${id}/people/${guests[1].id}/response`, { answer: "not-coming", revision: 1 }, "owner", "PUT");
+  let staffEvent = (await req("", undefined, "two")).body.events[0];
+  assert.deepEqual(staffEvent.comingNames, ["Staff One", "Confirmed guest"]);
+  assert.deepEqual(staffEvent.counts, { coming: 2 });
+  for (const hidden of ["Declined guest", "Unanswered guest", "PRIVATE notes"]) assert.ok(!JSON.stringify(staffEvent).includes(hidden));
+  assert.equal(staffEvent.people, undefined);
+  await req(`/${id}/response`, { answer: "not-coming", revision: 1 }, "one", "PUT");
+  staffEvent = (await req("", undefined, "two")).body.events[0];
+  assert.deepEqual(staffEvent.comingNames, ["Confirmed guest"]);
+  // Remove Staff Two's invitation: no event or attendee names may remain in their API response.
+  assert.equal((await req(`/${id}`, { ...event, audience: "selected", invitedUserIds: ["one"], revision: 1 }, "owner", "PUT")).status, 200);
+  const excluded = (await req("", undefined, "two")).body;
+  assert.deepEqual(excluded.events, []);
+  assert.ok(!JSON.stringify(excluded).includes("Confirmed guest"));
+  assert.equal((await req(`/${id}/response`, { answer: "coming", revision: 2 }, "two", "PUT")).status, 404);
+  const ownerEvent = (await req()).body.events[0];
+  assert.equal(ownerEvent.people.find(person => person.name === "Declined guest").response, "not-coming");
+}));

@@ -96,9 +96,9 @@ function createStaffEventsRouter({ dataDir, canManage, getUsers }) {
       ].map(person => ({ ...person, response: responses[person.id]?.answer || "pending" }));
       const counts = { coming: 0, "not-coming": 0, pending: 0 };
       people.forEach(person => { counts[person.response]++; });
-      // Explicit public fields keep organiser notes, invitation IDs and guest names off staff clients.
+      // Only confirmed attendees are shared; other responses and organiser notes stay private.
       const publicEvent = Object.fromEntries(["id", "title", "date", "time", "location", "description", "revision", "status", "createdAt", "updatedAt"].map(key => [key, event[key]]));
-      return { ...publicEvent, capacity: event.capacity || null, spacesRemaining: event.capacity ? Math.max(0, event.capacity - counts.coming) : null, isInvited: invited(event, req.user.id), myResponse: responses[req.user.id]?.answer || "pending", counts,
+      return { ...publicEvent, capacity: event.capacity || null, spacesRemaining: event.capacity ? Math.max(0, event.capacity - counts.coming) : null, isInvited: invited(event, req.user.id), myResponse: responses[req.user.id]?.answer || "pending", counts: manage ? counts : { coming: counts.coming }, comingNames: people.filter(person => person.response === "coming").map(person => person.name),
         ...(manage ? { people, audience: event.audience || "all", invitedUserIds: event.invitedUserIds || [], guests: event.guests || [], internalNotes: event.internalNotes || "" } : {}) };
     }).sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
     res.json({ canManage: manage, events, ...(manage ? { staff: users.map(({ id, displayName }) => ({ id, name: displayName })) } : {}) });

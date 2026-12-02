@@ -1,5 +1,11 @@
 # Codex Handover
 
+## Staff Events confirmed attendee visibility — 2 December 2026
+
+Invited staff now see a Who’s coming list containing confirmed staff and custom guest names. Declined/unanswered names, their counts, the full roster and internal notes remain organiser-only; staff retain their own response buttons/status. The API explicitly projects only confirmed names and the coming count for staff. Existing server-side invitation filtering still hides restricted events and attendee lists entirely from uninvited users and rejects their replies, including after invitation removal. All staff events intentionally remain available to everyone until changed to Selected staff only. The organiser can still inspect all responses.
+
+Validation: build and server syntax checks pass; eleven API tests include confirmed guest/staff names, removing a name after declining, private response/count exclusion, invitation removal hiding all event/attendee data and rejected uninvited replies.
+
 ## Staff Events invitations, guests, private notes and spaces — 2 December 2026
 
 Event editing now offers All staff / Selected staff only with individual checkboxes, custom guest names (including subcontractors), organiser-only internal notes and an optional total space limit. Uninvited users receive no event details and cannot reply, even with a known event ID. Legacy events remain available to all staff with unlimited spaces. Public API payloads use an explicit field allowlist; notes, invitation IDs, guest names and the staff directory are returned only to Matt through the existing organiser check.
