@@ -12,6 +12,7 @@
     "set-password": "node scripts/set-password.js"
   },
   "dependencies": {
+    "compression": "^1.8.2",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "nodemailer": "^8.0.7",

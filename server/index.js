@@ -3,6 +3,7 @@ const { createGosRouter } = require("./gos/router.cjs");
 const { createStaffHistoryRouter } = require("./staff-history");
 const { createStaffEventsRouter } = require("./staff-events");
 const cors = require("cors");
+const compression = require("compression");
 const webPush = require("web-push");
 const nodemailer = require("nodemailer");
 const fs = require("node:fs");
@@ -104,6 +105,7 @@ const SCOUTS_SIGN_PRODUCTS = [
   { id: "portrait-600x800", title: "Portrait Sign", width: 600, height: 800, unitPrice: 30, code: "GE-68STACK-SIGN-C-P" }
 ];
 const SCOUTS_CUSTOM_PRODUCT_ID = "custom";
+const INSTALL_HISTORY_RETENTION_DAYS = Math.max(7, Number(process.env.INSTALL_HISTORY_RETENTION_DAYS) || 31);
 const DEFAULT_SCOUTS_DELIVERY_RATES = [
   { id: "small", label: "Up to 1.00m²", maxArea: 1, costPrice: 8, sellPrice: 21 },
   { id: "medium", label: "Over 1.00m² to 1.20m²", maxArea: 1.2, costPrice: 17, sellPrice: 30 },
@@ -3797,6 +3799,7 @@ function sanitizeRamsDocument(payload = {}) {
     pdfStorageName: String(payload.pdfStorageName || "").trim(),
     pdfFileName: String(payload.pdfFileName || "").trim(),
     pdfSize: Math.max(0, Number(payload.pdfSize) || 0),
+    detailsArchivedAt: String(payload.detailsArchivedAt || "").trim(),
     questions: payload.questions && typeof payload.questions === "object" ? payload.questions : {},
     cardOrder: Array.isArray(payload.cardOrder) ? payload.cardOrder.map(String).filter(Boolean) : [],
     edits: payload.edits && typeof payload.edits === "object" ? payload.edits : {},
@@ -4349,12 +4352,94 @@ function sanitizeJob(payload) {
     snaggingByUserId: String(payload.snaggingByUserId || "").trim(),
     snaggingByName: String(payload.snaggingByName || "").trim(),
     photos: rawPhotos,
+    archivedPhotoCount: Math.max(0, Number(payload.archivedPhotoCount) || 0),
+    photosArchivedAt: String(payload.photosArchivedAt || "").trim(),
     ramsDocuments: rawRamsDocuments,
+    historicalDataArchivedAt: String(payload.historicalDataArchivedAt || "").trim(),
     notes: String(payload.notes || "").trim(),
     morningMeetingNotes: String(payload.morningMeetingNotes || "").trim(),
     createdAt: String(payload.createdAt || new Date().toISOString()),
     updatedAt: new Date().toISOString()
   };
+}
+
+function getHistoricalInstallCutoffIso(today = getTodayInLondon()) {
+  return toIsoDate(addDays(today, -INSTALL_HISTORY_RETENTION_DAYS));
+}
+
+function compactHistoricalInstallJob(job, cutoffIso, archivedAt = new Date().toISOString()) {
+  const normalized = sanitizeJob(job);
+  if (!isValidIsoDate(normalized.date) || normalized.date >= cutoffIso) {
+    return { job, changed: false, photoStorageNames: [] };
+  }
+
+  const photoStorageNames = normalized.photos
+    .map((photo) => String(photo.storageName || "").trim())
+    .filter(Boolean);
+  const archivedPhotoCount = normalized.archivedPhotoCount + normalized.photos.length;
+  let changed = normalized.photos.length > 0;
+  const ramsDocuments = normalized.ramsDocuments.map((document) => {
+    const hasLinkedDetails =
+      Object.keys(document.questions || {}).length > 0 ||
+      document.cardOrder.length > 0 ||
+      Object.keys(document.edits || {}).length > 0 ||
+      Object.keys(document.viewPayload || {}).length > 0;
+    if (!hasLinkedDetails) return document;
+    changed = true;
+    return {
+      ...document,
+      questions: {},
+      cardOrder: [],
+      edits: {},
+      viewPayload: {},
+      detailsArchivedAt: document.detailsArchivedAt || archivedAt
+    };
+  });
+
+  if (!changed) return { job, changed: false, photoStorageNames: [] };
+  return {
+    changed: true,
+    photoStorageNames,
+    job: {
+      ...normalized,
+      photos: [],
+      archivedPhotoCount,
+      photosArchivedAt: normalized.photos.length ? archivedAt : normalized.photosArchivedAt,
+      ramsDocuments,
+      historicalDataArchivedAt: normalized.historicalDataArchivedAt || archivedAt
+    }
+  };
+}
+
+async function compactHistoricalInstallData() {
+  const store = await readStore();
+  const cutoffIso = getHistoricalInstallCutoffIso();
+  const archivedAt = new Date().toISOString();
+  const results = (Array.isArray(store.jobs) ? store.jobs : []).map((job) =>
+    compactHistoricalInstallJob(job, cutoffIso, archivedAt)
+  );
+  const changedResults = results.filter((result) => result.changed);
+  if (!changedResults.length) {
+    return { changed: false, cutoffIso, jobsCompacted: 0, photosDeleted: 0 };
+  }
+
+  await writeStore({ ...store, jobs: results.map((result) => result.job) });
+  const photoStorageNames = [...new Set(changedResults.flatMap((result) => result.photoStorageNames))];
+  let photosDeleted = 0;
+  await Promise.all(photoStorageNames.map(async (storageName) => {
+    try {
+      await fsp.unlink(path.join(getJobUploadsDir(), storageName));
+      photosDeleted += 1;
+    } catch (error) {
+      if (error?.code !== "ENOENT") console.error(`Could not archive install photo ${storageName}.`, error);
+    }
+  }));
+  console.log("Compacted historical Installation Board data.", {
+    cutoffIso,
+    jobsCompacted: changedResults.length,
+    photosDeleted
+  });
+  return { changed: true, cutoffIso, jobsCompacted: changedResults.length, photosDeleted };
 }
 
 function toPublicJobs(jobs = []) {
@@ -12539,6 +12624,8 @@ function createServer() {
     });
   const app = express();
 
+  app.use(compression({ threshold: 1024 }));
+
   app.use((request, response, next) => {
     const host = String(request.headers.host || "").toLowerCase();
     if (host === "sxpreston.com") {
@@ -16991,6 +17078,13 @@ app.get("/api/corebridge/orders", async (request, response) => {
 async function startServer() {
   const app = createServer();
   ensureSocialPostQueueWorker();
+  await compactHistoricalInstallData();
+  const historicalMaintenanceInterval = setInterval(() => {
+    compactHistoricalInstallData().catch((error) => {
+      console.error("Could not compact historical Installation Board data.", error);
+    });
+  }, 6 * 60 * 60 * 1000);
+  if (typeof historicalMaintenanceInterval.unref === "function") historicalMaintenanceInterval.unref();
   return new Promise((resolve) => {
     const server = app.listen(PORT, HOST, () => {
       console.log(`Installation board server running on http://${HOST}:${PORT}`);
@@ -17009,7 +17103,9 @@ if (require.main === module) {
 
 module.exports = {
   buildBoardRows,
+  compactHistoricalInstallJob,
   createServer,
+  getHistoricalInstallCutoffIso,
   getUkBankHolidays,
   normalizeCoreBridgeOrder,
   startServer

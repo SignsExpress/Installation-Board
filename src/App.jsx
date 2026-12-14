@@ -2390,7 +2390,7 @@ function renderJobCardContent({
             <span className={`job-tag ${meta.colorClass}`}>{getJobTypeLabel(job)}</span>
             {Number(job.jobTotalExVat || 0) > 0 ? <span className="job-value-pill">{formatInstallationValue(job.jobTotalExVat)}</span> : null}
             </div>
-            {job.isPlaceholder || job.isSnagging || latestRams || job.isCompleted || (Array.isArray(job.photos) && job.photos.length) ? (
+            {job.isPlaceholder || job.isSnagging || latestRams || job.isCompleted || (Array.isArray(job.photos) && job.photos.length) || Number(job.archivedPhotoCount || 0) > 0 ? (
               <div className="job-title-meta-secondary">
                 {job.isPlaceholder ? <span className="placeholder-status-pill">Placeholder</span> : null}
                 {job.isSnagging ? <span className="job-snagging-pill">Snagging</span> : null}
@@ -2400,6 +2400,10 @@ function renderJobCardContent({
                     type="button"
                     onClick={(event) => {
                       event.stopPropagation();
+                      if (latestRams.detailsArchivedAt && latestRams.pdfStorageName) {
+                        window.open(`/api/jobs/${encodeURIComponent(job.id)}/rams/${encodeURIComponent(latestRams.id)}/pdf`, "_blank", "noopener,noreferrer");
+                        return;
+                      }
                       const ramsUrl = `/client/rams?jobId=${encodeURIComponent(job.id)}&ramsId=${encodeURIComponent(latestRams.id)}`;
                       if (isClientMode) window.open(ramsUrl, "_blank", "noopener,noreferrer");
                       else window.location.assign(`/rams?jobId=${encodeURIComponent(job.id)}&ramsId=${encodeURIComponent(latestRams.id)}`);
@@ -2410,6 +2414,7 @@ function renderJobCardContent({
                 ) : null}
                 {job.isCompleted ? <span className="job-complete-pill">Complete</span> : null}
                 {Array.isArray(job.photos) && job.photos.length ? <span className="job-photo-pill">{job.photos.length} photo{job.photos.length === 1 ? "" : "s"}</span> : null}
+                {!job.photos?.length && Number(job.archivedPhotoCount || 0) > 0 ? <span className="job-photo-pill">Photos uploaded</span> : null}
               </div>
             ) : null}
           </div>
@@ -2462,6 +2467,10 @@ function renderJobCardContent({
                         type="button"
                         onClick={(event) => {
                           event.stopPropagation();
+                          if (latestRams.detailsArchivedAt && latestRams.pdfStorageName) {
+                            window.open(`/api/jobs/${encodeURIComponent(job.id)}/rams/${encodeURIComponent(latestRams.id)}/pdf`, "_blank", "noopener,noreferrer");
+                            return;
+                          }
                           window.location.assign(`/rams?jobId=${encodeURIComponent(job.id)}&ramsId=${encodeURIComponent(latestRams.id)}`);
                         }}
                       >
@@ -25111,6 +25120,8 @@ export default function App() {
                     {activeAdminJob.isPlaceholder ? <span className="job-summary-pill is-placeholder">Placeholder</span> : null}
                     {Array.isArray(activeAdminJob.photos) && activeAdminJob.photos.length ? (
                       <span className="job-summary-pill is-photos">{activeAdminJob.photos.length} photo{activeAdminJob.photos.length === 1 ? "" : "s"}</span>
+                    ) : Number(activeAdminJob.archivedPhotoCount || 0) > 0 ? (
+                      <span className="job-summary-pill is-photos">Photos previously uploaded</span>
                     ) : null}
                   </div>
 
@@ -25161,6 +25172,8 @@ export default function App() {
                             </div>
                           ))}
                         </div>
+                      ) : Number(activeAdminJob.archivedPhotoCount || 0) > 0 ? (
+                        <p>{activeAdminJob.archivedPhotoCount} photo{activeAdminJob.archivedPhotoCount === 1 ? " was" : "s were"} uploaded and removed after one month.</p>
                       ) : (
                         <p>No photos uploaded yet.</p>
                       )}
@@ -25446,6 +25459,8 @@ export default function App() {
                 {activeClientJob.isPlaceholder ? <span className="job-summary-pill is-placeholder">Placeholder</span> : null}
                 {Array.isArray(activeClientJob.photos) && activeClientJob.photos.length ? (
                   <span className="job-summary-pill is-photos">{activeClientJob.photos.length} photo{activeClientJob.photos.length === 1 ? "" : "s"}</span>
+                ) : Number(activeClientJob.archivedPhotoCount || 0) > 0 ? (
+                  <span className="job-summary-pill is-photos">Photos previously uploaded</span>
                 ) : null}
               </div>
               <div className="detail-grid client-detail-grid">
@@ -25493,7 +25508,9 @@ export default function App() {
                         <a
                           key={document.id}
                           className="ghost-button"
-                          href={`/client/rams?jobId=${encodeURIComponent(activeClientJob.id)}&ramsId=${encodeURIComponent(document.id)}`}
+                          href={document.detailsArchivedAt && document.pdfStorageName
+                            ? `/api/jobs/${encodeURIComponent(activeClientJob.id)}/rams/${encodeURIComponent(document.id)}/pdf`
+                            : `/client/rams?jobId=${encodeURIComponent(activeClientJob.id)}&ramsId=${encodeURIComponent(document.id)}`}
                           target="_blank"
                           rel="noreferrer"
                           onClick={(event) => event.stopPropagation()}
@@ -25541,6 +25558,8 @@ export default function App() {
                         </div>
                       ))}
                     </div>
+                  ) : Number(activeClientJob.archivedPhotoCount || 0) > 0 ? (
+                    <p>{activeClientJob.archivedPhotoCount} photo{activeClientJob.archivedPhotoCount === 1 ? " was" : "s were"} uploaded and removed after one month.</p>
                   ) : (
                     <p>No photos uploaded yet.</p>
                   )}
