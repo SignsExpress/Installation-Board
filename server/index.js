@@ -8522,6 +8522,91 @@ function filterCoreBridgeOrders(orders, searchTerm = "", options = {}) {
   );
 }
 
+function isCoreBridgeWipStatus(value = "") {
+  const key = String(value || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
+  return key === "wip" || key === "prewip";
+}
+
+function normalizeCoreBridgeWipOrder(record, index = 0) {
+  const order = normalizeCoreBridgeOrder(record, index);
+  const flat = flattenRecord(record);
+  return {
+    orderNumber: String(order.orderReference || "").trim().toUpperCase().replace(/\s+/g, ""),
+    orderStatus: String(order.status || "").trim(),
+    company: String(order.customerName || "").replace(/\s+/g, " ").trim(),
+    description: String(order.description || "").replace(/\s+/g, " ").trim(),
+    salesperson: String(order.salesperson || "").replace(/\s+/g, " ").trim(),
+    productionLocation: pickFirst(flat, [
+      "productionlocation.name",
+      "productionlocation",
+      "productionbranch.name",
+      "productionbranch",
+      "branch.name",
+      "branch",
+      "location.name",
+      "location"
+    ]),
+    preTaxTotal: Number.isFinite(Number(order.jobTotalExVat)) ? Number(order.jobTotalExVat) : 0
+  };
+}
+
+async function fetchCoreBridgeWipOrders() {
+  const config = getCoreBridgeConfig();
+  if (!config.token || !config.subscriptionKey) {
+    const error = new Error("CoreBridge is not configured yet.");
+    error.statusCode = 503;
+    throw error;
+  }
+
+  const plans = [
+    buildCoreBridgeOrderUrl(config, {
+      take: 500,
+      sortBy: "-modifiedDT",
+      companylevel: "full",
+      contactlevel: "full",
+      destinationlevel: "full"
+    }),
+    buildCoreBridgeOrderUrl(config, { take: 500, sortBy: "-modifiedDT" })
+  ];
+  const attempts = [];
+
+  for (const url of plans) {
+    try {
+      const response = await fetchWithTimeout(url, {
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          "Ocp-Apim-Subscription-Key": config.subscriptionKey,
+          Accept: "application/json"
+        }
+      });
+      if (!response.ok) {
+        attempts.push(`${response.status} ${url}`);
+        continue;
+      }
+      const body = await response.json();
+      const records = extractCoreBridgeRecords(body);
+      if (!records.length) {
+        attempts.push(`EMPTY ${url}`);
+        continue;
+      }
+      const rows = records
+        .map((record, index) => normalizeCoreBridgeWipOrder(record, index))
+        .filter((row) => /^(ORD|ORDS)-/i.test(row.orderNumber) && isCoreBridgeWipStatus(row.orderStatus));
+      return {
+        rows,
+        inspectedCount: records.length,
+        sourceUrl: url
+      };
+    } catch (error) {
+      attempts.push(`ERR ${url} ${error.message || "Request failed"}`);
+    }
+  }
+
+  const error = new Error(`CoreBridge WIP sync failed. Tried: ${attempts.join(" | ") || "no endpoints"}`);
+  error.statusCode = 502;
+  throw error;
+}
+
 function getCoreBridgeReferenceVariants(reference = "") {
   const trimmed = String(reference || "").trim();
   return trimmed ? [trimmed] : [];
@@ -14014,6 +14099,24 @@ function createServer() {
     if (!requireBoardAccess(request, response)) return;
     const store = await readStore();
     response.json(sanitizeWipBoardState(store.wipBoard));
+  });
+
+  app.get("/api/wip-board/corebridge", async (request, response) => {
+    if (!requireBoardAccess(request, response)) return;
+    try {
+      const result = await fetchCoreBridgeWipOrders();
+      response.json({
+        rows: result.rows,
+        count: result.rows.length,
+        inspectedCount: result.inspectedCount,
+        syncedAt: new Date().toISOString()
+      });
+    } catch (error) {
+      console.error("Could not sync WIP from CoreBridge.", error.message || error);
+      response.status(error.statusCode || 502).json({
+        error: error.message || "Could not sync WIP from CoreBridge."
+      });
+    }
   });
 
   app.get("/api/wip-board/install-context", async (request, response) => {

@@ -7347,6 +7347,41 @@ function makeWipCard(row, headers, existingByOrder, placementMemory = {}) {
   };
 }
 
+function makeWipCardFromCoreBridge(row, existingByOrder, placementMemory = {}) {
+  const orderNumber = normalizeWipOrderReference(row?.orderNumber);
+  if (!orderNumber || !/^(ORD|ORDS)-/i.test(orderNumber)) return null;
+  const remembered = placementMemory[orderNumber] || {};
+  const existing = existingByOrder.get(orderNumber) || remembered || {};
+  const status = String(row?.orderStatus || "").trim();
+  const importedTab = getWipTabFromStatus(status);
+  const existingCompleted = isWipCardInCompletedLane(existing);
+  const tab = existingCompleted ? existing.tab || importedTab : importedTab;
+  const lane = !existingCompleted && importedTab === "pre-wip" ? "backlog" : existing.lane || "backlog";
+  const extraLanes = !existingCompleted && importedTab === "pre-wip"
+    ? []
+    : Array.isArray(existing.extraLanes) ? existing.extraLanes : [];
+  const importedDescription = String(row?.description || "").replace(/\s+/g, " ").trim();
+  const existingDescription = String(existing.description || "").trim();
+  const description = isWipPlaceholderDescription(importedDescription) && !isWipPlaceholderDescription(existingDescription)
+    ? existingDescription
+    : importedDescription || existingDescription;
+  return {
+    id: existing.id || orderNumber + "-" + Date.now() + "-" + Math.random().toString(16).slice(2),
+    orderNumber,
+    orderStatus: status || "-",
+    company: String(row?.company || existing.company || "").replace(/\s+/g, " ").trim(),
+    description,
+    salesperson: getWipSalesperson(row?.salesperson || existing.salesperson),
+    productionLocation: getWipLocation(row?.productionLocation || existing.productionLocation),
+    preTaxTotal: formatWipMoney(row?.preTaxTotal || existing.preTaxTotal),
+    tab,
+    lane,
+    extraLanes,
+    productionAssignees: normalizeWipAssignees(existing.productionAssignees),
+    importedAt: existing.importedAt || new Date().toISOString()
+  };
+}
+
 function parseWipWorkbook(arrayBuffer, existingCards = [], xlsx, placementMemory = {}) {
   const workbook = xlsx.read(arrayBuffer, { type: "array", cellDates: false });
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
@@ -7829,6 +7864,7 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
   const [multiDaySelection, setMultiDaySelection] = useState([]);
   const [detailCardId, setDetailCardId] = useState("");
   const [importProgress, setImportProgress] = useState(null);
+  const [coreBridgeSyncing, setCoreBridgeSyncing] = useState(false);
   const [placementMemory, setPlacementMemory] = useState(() => loadStoredWipPlacementMemory());
   const [detailMemory, setDetailMemory] = useState(() => loadStoredWipDetailMemory());
   const [previousWipCards, setPreviousWipCards] = useState(() => loadStoredWipCardList(WIP_PREVIOUS_STORAGE_KEY));
@@ -8058,6 +8094,112 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
     }
   }
 
+  async function handleCoreBridgeSync() {
+    if (coreBridgeSyncing) return;
+    if (!window.confirm("Sync the current WIP and Pre-WIP jobs from CoreBridge? Existing card positions and assignees will be kept.")) return;
+    setCoreBridgeSyncing(true);
+    setUploadMessage("Connecting to CoreBridge and checking current WIP statuses...");
+    try {
+      const response = await fetch("/api/wip-board/corebridge");
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || "Could not sync WIP from CoreBridge.");
+      const rows = Array.isArray(payload.rows) ? payload.rows : [];
+      if (!rows.length) {
+        throw new Error("CoreBridge returned no WIP or Pre-WIP jobs, so the current board was left unchanged.");
+      }
+
+      const storedPreviousCards = loadStoredWipCardList(WIP_PREVIOUS_STORAGE_KEY);
+      const refPreviousCards = previousWipCardsRef.current || [];
+      const previousMemorySource = refPreviousCards.length ? refPreviousCards : storedPreviousCards;
+      const currentMemory = previousMemorySource.length
+        ? buildWipPlacementMemory(previousMemorySource, placementMemoryRef.current || placementMemory)
+        : placementMemoryRef.current || placementMemory;
+      const existingByOrder = new Map(cards.map((card) => [normalizeWipOrderReference(card.orderNumber), card]));
+      const removedSet = new Set((removedOrderNumbersRef.current || removedOrderNumbers).map((value) => normalizeWipOrderReference(value)).filter(Boolean));
+      let syncedCards = keepWipCardsInVisibleLanes(
+        rows.map((row) => makeWipCardFromCoreBridge(row, existingByOrder, currentMemory)).filter(Boolean),
+        days
+      ).filter((card) => !removedSet.has(normalizeWipOrderReference(card.orderNumber)));
+      const importedOrderNumbers = new Set(syncedCards.map((card) => normalizeWipOrderReference(card.orderNumber)).filter(Boolean));
+      const completedCardsToKeep = cards.filter((card) => {
+        const orderNumber = normalizeWipOrderReference(card.orderNumber);
+        return orderNumber && isWipCardInCompletedLane(card) && !importedOrderNumbers.has(orderNumber) && !removedSet.has(orderNumber);
+      });
+      syncedCards = [...syncedCards, ...completedCardsToKeep];
+
+      const enrichmentTargets = syncedCards.filter(needsWipCoreBridgeEnrichment).length;
+      let enrichedCount = 0;
+      let enrichmentFailedCount = 0;
+      if (enrichmentTargets) {
+        setImportProgress({
+          phase: "fetching",
+          total: enrichmentTargets,
+          completed: 0,
+          enrichedCount: 0,
+          failedCount: 0,
+          entries: syncedCards.filter(needsWipCoreBridgeEnrichment).map((card) => ({
+            orderNumber: normalizeWipOrderReference(card.orderNumber),
+            company: card.company || "",
+            description: card.description || "",
+            salesperson: card.salesperson || "",
+            status: "pending",
+            detail: "Waiting"
+          }))
+        });
+        const enrichmentResult = await enrichWipCardsFromCoreBridge(syncedCards, {
+          onProgress: (progress) => setImportProgress(progress)
+        });
+        syncedCards = enrichmentResult.cards;
+        enrichedCount = enrichmentResult.enrichedCount;
+        enrichmentFailedCount = enrichmentResult.failedCount;
+        setImportProgress((current) => current ? { ...current, phase: "complete" } : null);
+      }
+
+      const syncedOrderNumbers = new Set(syncedCards.map((card) => normalizeWipOrderReference(card.orderNumber)).filter(Boolean));
+      const reviewSource = refPreviousCards.length ? refPreviousCards : storedPreviousCards.length ? storedPreviousCards : cards;
+      const nextReviewCards = reviewSource.filter((card) => {
+        const orderNumber = normalizeWipOrderReference(card.orderNumber);
+        return orderNumber && !syncedOrderNumbers.has(orderNumber) && !isWipCardInCompletedLane(card);
+      });
+      const reviewOrderNumbers = new Set(nextReviewCards.map((card) => normalizeWipOrderReference(card.orderNumber)).filter(Boolean));
+      const nextPreviousCards = reviewSource.filter((card) => {
+        const orderNumber = normalizeWipOrderReference(card.orderNumber);
+        return orderNumber && (syncedOrderNumbers.has(orderNumber) || reviewOrderNumbers.has(orderNumber));
+      });
+      const nextPlacementMemory = keepWipMemoryForUploadedOrders(currentMemory, syncedOrderNumbers);
+      const nextDetailMemory = buildWipDetailMemory(syncedCards, detailMemoryRef.current || detailMemory);
+
+      placementMemoryRef.current = nextPlacementMemory;
+      detailMemoryRef.current = nextDetailMemory;
+      previousWipCardsRef.current = nextPreviousCards;
+      completionReviewCardsRef.current = nextReviewCards;
+      setPlacementMemory(nextPlacementMemory);
+      setDetailMemory(nextDetailMemory);
+      setPreviousWipCards(nextPreviousCards);
+      setCompletionReviewCards(nextReviewCards);
+      setCards(syncedCards);
+
+      const wipCount = syncedCards.filter((card) => card.tab === "wip").length;
+      const preWipCount = syncedCards.filter((card) => card.tab === "pre-wip").length;
+      const ignoredCount = rows.filter((row) => removedSet.has(normalizeWipOrderReference(row.orderNumber))).length;
+      const detailMessage = enrichedCount
+        ? ` Filled ${enrichedCount} missing job detail${enrichedCount === 1 ? "" : "s"}.`
+        : enrichmentFailedCount
+          ? ` ${enrichmentFailedCount} job${enrichmentFailedCount === 1 ? "" : "s"} still have missing details.`
+          : "";
+      const reviewMessage = nextReviewCards.length
+        ? ` ${nextReviewCards.length} missing job${nextReviewCards.length === 1 ? " needs" : "s need"} completion review.`
+        : "";
+      const ignoredMessage = ignoredCount > 0 ? ` ${ignoredCount} permanently removed job${ignoredCount === 1 ? " was" : "s were"} ignored.` : "";
+      setUploadMessage(`CoreBridge sync loaded ${syncedCards.length} jobs: ${wipCount} WIP, ${preWipCount} Pre-WIP.${detailMessage}${reviewMessage}${ignoredMessage}`);
+    } catch (error) {
+      console.error(error);
+      setUploadMessage(error.message || "Could not sync WIP from CoreBridge. The current board was left unchanged.");
+    } finally {
+      setCoreBridgeSyncing(false);
+    }
+  }
+
   function onDragStart(event, cardId) {
     event.dataTransfer.setData("text/plain", cardId);
     event.dataTransfer.effectAllowed = "move";
@@ -8272,6 +8414,9 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
                 Upload WIP file
                 <input type="file" accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={handleUpload} />
               </label>
+              <button type="button" className="primary-button" onClick={handleCoreBridgeSync} disabled={coreBridgeSyncing}>
+                {coreBridgeSyncing ? "Syncing CoreBridge..." : "Sync from CoreBridge"}
+              </button>
               <button
                 type="button"
                 className={"ghost-button" + (countMode ? " active" : "")}
