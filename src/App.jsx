@@ -8113,7 +8113,9 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
       const rows = Array.isArray(payload.rows) ? payload.rows : [];
       if (!rows.length) {
         const inspectedCount = Number(payload.inspectedCount || 0);
-        throw new Error(`CoreBridge checked ${inspectedCount} order${inspectedCount === 1 ? "" : "s"} but found no WIP or Pre-WIP statuses. The current board was left unchanged.`);
+        const statusCheckedCount = Number(payload.statusCheckedCount || 0);
+        const checkedDetail = statusCheckedCount ? ` and resolved ${statusCheckedCount} dedicated status record${statusCheckedCount === 1 ? "" : "s"}` : "";
+        throw new Error(`CoreBridge checked ${inspectedCount} order${inspectedCount === 1 ? "" : "s"}${checkedDetail} but found no production statuses. The current board was left unchanged.`);
       }
 
       const storedPreviousCards = loadStoredWipCardList(WIP_PREVIOUS_STORAGE_KEY);

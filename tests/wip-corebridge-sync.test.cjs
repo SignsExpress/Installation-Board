@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const {
   isCoreBridgeWipStatus,
   normalizeCoreBridgeWipOrder,
+  pickCoreBridgeOrderStatusResponse,
   pickCoreBridgeWipStatus
 } = require("../server/index.js");
 
@@ -25,4 +26,13 @@ test("recognises direct WIP fields but rejects ordinary open statuses", () => {
   assert.equal(isCoreBridgeWipStatus("Pre WIP"), true);
   assert.equal(isCoreBridgeWipStatus("Open"), false);
   assert.equal(pickCoreBridgeWipStatus({ Status: "Open" }, "Open"), "");
+});
+
+test("recognises every status included by the CoreBridge WIP by Order report", () => {
+  for (const status of ["Pre-WIP", "WIP", "Built", "Invoicing"]) {
+    assert.equal(isCoreBridgeWipStatus(status), true);
+  }
+  assert.equal(pickCoreBridgeOrderStatusResponse({ Status: { Name: "WIP" } }), "WIP");
+  assert.equal(pickCoreBridgeOrderStatusResponse({ Name: "Invoicing" }), "Invoicing");
+  assert.equal(isCoreBridgeWipStatus("Closed"), false);
 });

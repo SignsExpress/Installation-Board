@@ -8524,7 +8524,7 @@ function filterCoreBridgeOrders(orders, searchTerm = "", options = {}) {
 
 function isCoreBridgeWipStatus(value = "") {
   const key = String(value || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
-  return key === "wip" || key === "prewip";
+  return key === "wip" || key === "prewip" || key === "built" || key === "invoicing";
 }
 
 function pickCoreBridgeWipStatus(record, fallbackStatus = "") {
@@ -8543,11 +8543,21 @@ function pickCoreBridgeWipStatus(record, fallbackStatus = "") {
   return candidates[0]?.value || (isCoreBridgeWipStatus(fallbackStatus) ? String(fallbackStatus).trim() : "");
 }
 
+function pickCoreBridgeOrderStatusResponse(payload) {
+  if (typeof payload === "string" && isCoreBridgeWipStatus(payload)) return payload.trim();
+  if (!payload || typeof payload !== "object") return "";
+  const preferred = pickCoreBridgeWipStatus(payload);
+  if (preferred) return preferred;
+  const match = Object.values(flattenRecord(payload)).find((value) => isCoreBridgeWipStatus(value));
+  return match ? String(match).trim() : "";
+}
+
 function normalizeCoreBridgeWipOrder(record, index = 0) {
   const order = normalizeCoreBridgeOrder(record, index);
   const flat = flattenRecord(record);
   const wipStatus = pickCoreBridgeWipStatus(record, order.status);
   return {
+    _coreBridgeId: String(order.id || "").trim(),
     orderNumber: String(order.orderReference || "").trim().toUpperCase().replace(/\s+/g, ""),
     orderStatus: wipStatus,
     company: String(order.customerName || "").replace(/\s+/g, " ").trim(),
@@ -8565,6 +8575,43 @@ function normalizeCoreBridgeWipOrder(record, index = 0) {
     ]),
     preTaxTotal: Number.isFinite(Number(order.jobTotalExVat)) ? Number(order.jobTotalExVat) : 0
   };
+}
+
+async function fillCoreBridgeOrderStatuses(config, rows = []) {
+  const targets = rows.filter((row) => row._coreBridgeId && !isCoreBridgeWipStatus(row.orderStatus));
+  if (!targets.length) return { checkedCount: 0, timedOut: false };
+  const deadline = Date.now() + 18000;
+  let cursor = 0;
+  let checkedCount = 0;
+
+  async function checkNextStatus() {
+    while (cursor < targets.length && Date.now() < deadline) {
+      const row = targets[cursor];
+      cursor += 1;
+      try {
+        const statusUrl = buildCoreBridgeCollectionUrl(config, `${config.orderPath}/${encodeURIComponent(row._coreBridgeId)}/Status`);
+        const remainingMs = Math.max(1000, Math.min(5000, deadline - Date.now()));
+        const response = await fetchWithTimeout(statusUrl, {
+          headers: {
+            Authorization: `Bearer ${config.token}`,
+            "Ocp-Apim-Subscription-Key": config.subscriptionKey,
+            Accept: "application/json"
+          }
+        }, remainingMs);
+        if (!response.ok) continue;
+        const body = await response.json();
+        const status = pickCoreBridgeOrderStatusResponse(body);
+        if (status) row.orderStatus = status;
+      } catch (error) {
+        // Individual status failures must not prevent the remaining orders being checked.
+      } finally {
+        checkedCount += 1;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(20, targets.length) }, checkNextStatus));
+  return { checkedCount, timedOut: cursor < targets.length };
 }
 
 async function fetchCoreBridgeWipOrders() {
@@ -8607,12 +8654,16 @@ async function fetchCoreBridgeWipOrders() {
         continue;
       }
       const normalizedRows = records.map((record, index) => normalizeCoreBridgeWipOrder(record, index));
+      const statusLookup = await fillCoreBridgeOrderStatuses(config, normalizedRows);
       const rows = normalizedRows
-        .filter((row) => /^(ORD|ORDS)-/i.test(row.orderNumber) && isCoreBridgeWipStatus(row.orderStatus));
+        .filter((row) => /^(ORD|ORDS)-/i.test(row.orderNumber) && isCoreBridgeWipStatus(row.orderStatus))
+        .map(({ _coreBridgeId, ...row }) => row);
       return {
         rows,
         inspectedCount: records.length,
         recognizedStatusCount: normalizedRows.filter((row) => isCoreBridgeWipStatus(row.orderStatus)).length,
+        statusCheckedCount: statusLookup.checkedCount,
+        statusLookupTimedOut: statusLookup.timedOut,
         sourceUrl: url
       };
     } catch (error) {
@@ -14128,6 +14179,8 @@ function createServer() {
         count: result.rows.length,
         inspectedCount: result.inspectedCount,
         recognizedStatusCount: result.recognizedStatusCount,
+        statusCheckedCount: result.statusCheckedCount,
+        statusLookupTimedOut: result.statusLookupTimedOut,
         syncedAt: new Date().toISOString()
       });
     } catch (error) {
@@ -17232,6 +17285,7 @@ module.exports = {
   isCoreBridgeWipStatus,
   normalizeCoreBridgeWipOrder,
   normalizeCoreBridgeOrder,
+  pickCoreBridgeOrderStatusResponse,
   pickCoreBridgeWipStatus,
   startServer
 };
