@@ -8100,12 +8100,20 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
     setCoreBridgeSyncing(true);
     setUploadMessage("Connecting to CoreBridge and checking current WIP statuses...");
     try {
-      const response = await fetch("/api/wip-board/corebridge");
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 30000);
+      let response;
+      try {
+        response = await fetch("/api/wip-board/corebridge", { signal: controller.signal });
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || "Could not sync WIP from CoreBridge.");
       const rows = Array.isArray(payload.rows) ? payload.rows : [];
       if (!rows.length) {
-        throw new Error("CoreBridge returned no WIP or Pre-WIP jobs, so the current board was left unchanged.");
+        const inspectedCount = Number(payload.inspectedCount || 0);
+        throw new Error(`CoreBridge checked ${inspectedCount} order${inspectedCount === 1 ? "" : "s"} but found no WIP or Pre-WIP statuses. The current board was left unchanged.`);
       }
 
       const storedPreviousCards = loadStoredWipCardList(WIP_PREVIOUS_STORAGE_KEY);
@@ -8194,7 +8202,11 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
       setUploadMessage(`CoreBridge sync loaded ${syncedCards.length} jobs: ${wipCount} WIP, ${preWipCount} Pre-WIP.${detailMessage}${reviewMessage}${ignoredMessage}`);
     } catch (error) {
       console.error(error);
-      setUploadMessage(error.message || "Could not sync WIP from CoreBridge. The current board was left unchanged.");
+      const message = error?.name === "AbortError"
+        ? "CoreBridge took longer than 30 seconds to respond. The current board was left unchanged."
+        : error.message || "Could not sync WIP from CoreBridge. The current board was left unchanged.";
+      setUploadMessage(message);
+      window.alert(message);
     } finally {
       setCoreBridgeSyncing(false);
     }

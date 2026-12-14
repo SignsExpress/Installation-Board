@@ -8527,12 +8527,29 @@ function isCoreBridgeWipStatus(value = "") {
   return key === "wip" || key === "prewip";
 }
 
+function pickCoreBridgeWipStatus(record, fallbackStatus = "") {
+  const candidates = Object.entries(flattenRecord(record))
+    .filter(([key, value]) => /status/i.test(String(key || "")) && isCoreBridgeWipStatus(value))
+    .map(([key, value]) => {
+      const normalizedKey = String(key || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+      let score = 0;
+      if (normalizedKey.includes("wipstatus")) score += 400;
+      if (normalizedKey.includes("productionstatus")) score += 300;
+      if (normalizedKey.includes("orderstatus")) score += 200;
+      if (normalizedKey.endsWith("status") || normalizedKey.includes("statusname")) score += 100;
+      return { value: String(value || "").trim(), score };
+    })
+    .sort((left, right) => right.score - left.score);
+  return candidates[0]?.value || (isCoreBridgeWipStatus(fallbackStatus) ? String(fallbackStatus).trim() : "");
+}
+
 function normalizeCoreBridgeWipOrder(record, index = 0) {
   const order = normalizeCoreBridgeOrder(record, index);
   const flat = flattenRecord(record);
+  const wipStatus = pickCoreBridgeWipStatus(record, order.status);
   return {
     orderNumber: String(order.orderReference || "").trim().toUpperCase().replace(/\s+/g, ""),
-    orderStatus: String(order.status || "").trim(),
+    orderStatus: wipStatus,
     company: String(order.customerName || "").replace(/\s+/g, " ").trim(),
     description: String(order.description || "").replace(/\s+/g, " ").trim(),
     salesperson: String(order.salesperson || "").replace(/\s+/g, " ").trim(),
@@ -8589,12 +8606,13 @@ async function fetchCoreBridgeWipOrders() {
         attempts.push(`EMPTY ${url}`);
         continue;
       }
-      const rows = records
-        .map((record, index) => normalizeCoreBridgeWipOrder(record, index))
+      const normalizedRows = records.map((record, index) => normalizeCoreBridgeWipOrder(record, index));
+      const rows = normalizedRows
         .filter((row) => /^(ORD|ORDS)-/i.test(row.orderNumber) && isCoreBridgeWipStatus(row.orderStatus));
       return {
         rows,
         inspectedCount: records.length,
+        recognizedStatusCount: normalizedRows.filter((row) => isCoreBridgeWipStatus(row.orderStatus)).length,
         sourceUrl: url
       };
     } catch (error) {
@@ -14109,6 +14127,7 @@ function createServer() {
         rows: result.rows,
         count: result.rows.length,
         inspectedCount: result.inspectedCount,
+        recognizedStatusCount: result.recognizedStatusCount,
         syncedAt: new Date().toISOString()
       });
     } catch (error) {
@@ -17210,6 +17229,9 @@ module.exports = {
   createServer,
   getHistoricalInstallCutoffIso,
   getUkBankHolidays,
+  isCoreBridgeWipStatus,
+  normalizeCoreBridgeWipOrder,
   normalizeCoreBridgeOrder,
+  pickCoreBridgeWipStatus,
   startServer
 };
