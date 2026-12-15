@@ -8771,6 +8771,26 @@ async function fetchCoreBridgeWipOrders() {
   throw error;
 }
 
+async function logCoreBridgeWipProbe() {
+  try {
+    const result = await fetchCoreBridgeWipOrders();
+    const statusCounts = result.rows.reduce((counts, row) => {
+      const status = String(row.orderStatus || "Unknown");
+      counts[status] = (counts[status] || 0) + 1;
+      return counts;
+    }, {});
+    console.log("[corebridge-wip-probe]", JSON.stringify({
+      count: result.rows.length,
+      statusCounts,
+      statusIds: result.statusIds || {},
+      strategy: result.strategy,
+      references: result.rows.map((row) => row.orderNumber).sort()
+    }));
+  } catch (error) {
+    console.error("[corebridge-wip-probe] failed", error.message || error);
+  }
+}
+
 function getCoreBridgeReferenceVariants(reference = "") {
   const trimmed = String(reference || "").trim();
   return trimmed ? [trimmed] : [];
@@ -17361,6 +17381,9 @@ async function startServer() {
     const server = app.listen(PORT, HOST, () => {
       console.log(`Installation board server running on http://${HOST}:${PORT}`);
       console.log(`Installation board data file: ${getDataFile()}`);
+      if (process.env.NODE_ENV === "production") {
+        setTimeout(() => logCoreBridgeWipProbe(), 1000).unref();
+      }
       resolve(server);
     });
   });
