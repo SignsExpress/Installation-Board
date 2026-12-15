@@ -52,3 +52,13 @@ test("maps CoreBridge's fixed production status IDs", () => {
   assert.equal(getCoreBridgeWipStatusFromId(24), "Invoicing");
   assert.equal(getCoreBridgeWipStatusFromId(25), "");
 });
+
+test("maps the CoreBridge pre-tax order value onto WIP cards", () => {
+  const card = normalizeCoreBridgeWipOrder({
+    ID: 123,
+    FormattedNumber: "ORD-12696",
+    OrderStatusID: 22,
+    PricePreTax: 1842.75
+  });
+  assert.equal(card.preTaxTotal, 1842.75);
+});

@@ -8096,10 +8096,13 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
 
   async function handleCoreBridgeSync() {
     if (coreBridgeSyncing) return;
-    if (!window.confirm("Sync the current WIP and Pre-WIP jobs from CoreBridge? Existing card positions and assignees will be kept.")) return;
+    if (!window.confirm("Remember the current WIP layout, clear it, and pull the latest WIP and Pre-WIP jobs from CoreBridge?")) return;
     setCoreBridgeSyncing(true);
     setUploadMessage("Connecting to CoreBridge and checking current WIP statuses...");
     try {
+      const rememberedCards = [...cards];
+      const currentMemory = buildWipPlacementMemory(rememberedCards, placementMemoryRef.current || placementMemory);
+      const rememberedDetailMemory = buildWipDetailMemory(rememberedCards, detailMemoryRef.current || detailMemory);
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 30000);
       let response;
@@ -8118,20 +8121,14 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
         throw new Error(`CoreBridge checked ${inspectedCount} order${inspectedCount === 1 ? "" : "s"}${checkedDetail} but found no production statuses. The current board was left unchanged.`);
       }
 
-      const storedPreviousCards = loadStoredWipCardList(WIP_PREVIOUS_STORAGE_KEY);
-      const refPreviousCards = previousWipCardsRef.current || [];
-      const previousMemorySource = refPreviousCards.length ? refPreviousCards : storedPreviousCards;
-      const currentMemory = previousMemorySource.length
-        ? buildWipPlacementMemory(previousMemorySource, placementMemoryRef.current || placementMemory)
-        : placementMemoryRef.current || placementMemory;
-      const existingByOrder = new Map(cards.map((card) => [normalizeWipOrderReference(card.orderNumber), card]));
+      const existingByOrder = new Map(rememberedCards.map((card) => [normalizeWipOrderReference(card.orderNumber), card]));
       const removedSet = new Set((removedOrderNumbersRef.current || removedOrderNumbers).map((value) => normalizeWipOrderReference(value)).filter(Boolean));
       let syncedCards = keepWipCardsInVisibleLanes(
         rows.map((row) => makeWipCardFromCoreBridge(row, existingByOrder, currentMemory)).filter(Boolean),
         days
       ).filter((card) => !removedSet.has(normalizeWipOrderReference(card.orderNumber)));
       const importedOrderNumbers = new Set(syncedCards.map((card) => normalizeWipOrderReference(card.orderNumber)).filter(Boolean));
-      const completedCardsToKeep = cards.filter((card) => {
+      const completedCardsToKeep = rememberedCards.filter((card) => {
         const orderNumber = normalizeWipOrderReference(card.orderNumber);
         return orderNumber && isWipCardInCompletedLane(card) && !importedOrderNumbers.has(orderNumber) && !removedSet.has(orderNumber);
       });
@@ -8166,7 +8163,7 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
       }
 
       const syncedOrderNumbers = new Set(syncedCards.map((card) => normalizeWipOrderReference(card.orderNumber)).filter(Boolean));
-      const reviewSource = refPreviousCards.length ? refPreviousCards : storedPreviousCards.length ? storedPreviousCards : cards;
+      const reviewSource = rememberedCards;
       const nextReviewCards = reviewSource.filter((card) => {
         const orderNumber = normalizeWipOrderReference(card.orderNumber);
         return orderNumber && !syncedOrderNumbers.has(orderNumber) && !isWipCardInCompletedLane(card);
@@ -8177,7 +8174,7 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
         return orderNumber && (syncedOrderNumbers.has(orderNumber) || reviewOrderNumbers.has(orderNumber));
       });
       const nextPlacementMemory = keepWipMemoryForUploadedOrders(currentMemory, syncedOrderNumbers);
-      const nextDetailMemory = buildWipDetailMemory(syncedCards, detailMemoryRef.current || detailMemory);
+      const nextDetailMemory = buildWipDetailMemory(syncedCards, rememberedDetailMemory);
 
       placementMemoryRef.current = nextPlacementMemory;
       detailMemoryRef.current = nextDetailMemory;
@@ -8421,13 +8418,9 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
             <div>
               <span className="panel-kicker">Production planning</span>
               <h1>WIP</h1>
-              <p>Upload the production WIP Excel or CSV file, then drag jobs into the right day or status.</p>
+              <p>Sync the latest production jobs from CoreBridge, then drag them into the right day or status.</p>
             </div>
             <div className="wip-actions">
-              <label className="wip-upload-button">
-                Upload WIP file
-                <input type="file" accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={handleUpload} />
-              </label>
               <button type="button" className="primary-button" onClick={handleCoreBridgeSync} disabled={coreBridgeSyncing}>
                 {coreBridgeSyncing ? "Syncing CoreBridge..." : "Sync from CoreBridge"}
               </button>
@@ -8439,8 +8432,6 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
               >
                 Count value
               </button>
-              <button type="button" className="ghost-button" onClick={clearAndRememberWipCards} disabled={!cards.length}>Clear and remember</button>
-              <button type="button" className="ghost-button" onClick={clearWipCards} disabled={!cards.length}>Clear WIP</button>
               <button type="button" className="ghost-button" onClick={() => window.print()} disabled={!cards.length}>Print</button>
             </div>
           </div>

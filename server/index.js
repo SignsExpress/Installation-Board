@@ -7952,6 +7952,7 @@ function normalizeCoreBridgeOrder(record, index) {
     salesperson: pickBestCoreBridgeSalesperson(flat),
     status: pickFirst(flat, ["enumorderorderstatus.name", "status", "orderstatus", "jobstatus"]),
     jobTotalExVat: Number(pickFirst(flat, [
+      "pricepretax",
       "pretax",
       "pretaxtotal",
       "pre-tax",
