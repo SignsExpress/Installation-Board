@@ -8552,6 +8552,19 @@ function pickCoreBridgeOrderStatusResponse(payload) {
   return match ? String(match).trim() : "";
 }
 
+function pickCoreBridgeOrderStatusId(record) {
+  const flat = flattenRecord(record);
+  const value = pickFirst(flat, [
+    "orderstatusid",
+    "statusid",
+    "enumorderorderstatus.id",
+    "orderstatus.id"
+  ]);
+  if (value === "" || value === null || value === undefined) return null;
+  const numericValue = Number(value);
+  return Number.isInteger(numericValue) && numericValue >= 0 ? numericValue : null;
+}
+
 function normalizeCoreBridgeWipOrder(record, index = 0) {
   const order = normalizeCoreBridgeOrder(record, index);
   const flat = flattenRecord(record);
@@ -8614,6 +8627,65 @@ async function fillCoreBridgeOrderStatuses(config, rows = []) {
   return { checkedCount, timedOut: cursor < targets.length };
 }
 
+async function discoverCoreBridgeWipStatusIds(config, records = []) {
+  const representatives = new Map();
+  records.forEach((record) => {
+    const statusId = pickCoreBridgeOrderStatusId(record);
+    const orderId = normalizeCoreBridgeOrder(record, 0).id;
+    if (statusId !== null && orderId && !representatives.has(statusId)) {
+      representatives.set(statusId, orderId);
+    }
+  });
+
+  const discovered = new Map();
+  await Promise.all([...representatives.entries()].map(async ([statusId, orderId]) => {
+    try {
+      const detail = await fetchCoreBridgeOrderDetail(config, orderId);
+      if (isCoreBridgeWipStatus(detail.status)) {
+        discovered.set(statusId, String(detail.status).trim());
+      }
+    } catch (error) {
+      // A single representative must not prevent the remaining statuses being discovered.
+    }
+  }));
+  return discovered;
+}
+
+async function fetchCoreBridgeOrdersByStatus(config, statusId, statusName) {
+  const pageSize = 500;
+  const rows = [];
+  for (let skip = 0; skip < 5000; skip += pageSize) {
+    const url = buildCoreBridgeOrderUrl(config, {
+      statusid: statusId,
+      take: pageSize,
+      skip,
+      sortBy: "id",
+      companylevel: "full",
+      contactlevel: "full",
+      employeelevel: "full",
+      destinationlevel: "full"
+    });
+    const response = await fetchWithTimeout(url, {
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        "Ocp-Apim-Subscription-Key": config.subscriptionKey,
+        Accept: "application/json"
+      }
+    });
+    if (!response.ok) {
+      throw new Error(`Status ${statusId} lookup failed (${response.status})`);
+    }
+    const page = extractCoreBridgeRecords(await response.json());
+    page.forEach((record, index) => {
+      const normalized = normalizeCoreBridgeWipOrder(record, skip + index);
+      normalized.orderStatus = statusName;
+      rows.push(normalized);
+    });
+    if (page.length < pageSize) break;
+  }
+  return rows;
+}
+
 async function fetchCoreBridgeWipOrders() {
   const config = getCoreBridgeConfig();
   if (!config.token || !config.subscriptionKey) {
@@ -8653,6 +8725,28 @@ async function fetchCoreBridgeWipOrders() {
         attempts.push(`EMPTY ${url}`);
         continue;
       }
+      const statusIds = await discoverCoreBridgeWipStatusIds(config, records);
+      if (statusIds.size) {
+        const statusRows = (await Promise.all(
+          [...statusIds.entries()].map(([statusId, statusName]) =>
+            fetchCoreBridgeOrdersByStatus(config, statusId, statusName)
+          )
+        )).flat();
+        const rows = statusRows
+          .filter((row) => /^(ORD|ORDS)-/i.test(row.orderNumber))
+          .map(({ _coreBridgeId, ...row }) => row);
+        return {
+          rows,
+          inspectedCount: records.length,
+          recognizedStatusCount: statusRows.length,
+          statusCheckedCount: statusIds.size,
+          statusLookupTimedOut: false,
+          statusIds: Object.fromEntries(statusIds),
+          sourceUrl: url,
+          strategy: "status-filter"
+        };
+      }
+
       const normalizedRows = records.map((record, index) => normalizeCoreBridgeWipOrder(record, index));
       const statusLookup = await fillCoreBridgeOrderStatuses(config, normalizedRows);
       const rows = normalizedRows
@@ -8664,7 +8758,8 @@ async function fetchCoreBridgeWipOrders() {
         recognizedStatusCount: normalizedRows.filter((row) => isCoreBridgeWipStatus(row.orderStatus)).length,
         statusCheckedCount: statusLookup.checkedCount,
         statusLookupTimedOut: statusLookup.timedOut,
-        sourceUrl: url
+        sourceUrl: url,
+        strategy: "recent-orders"
       };
     } catch (error) {
       attempts.push(`ERR ${url} ${error.message || "Request failed"}`);
@@ -14181,6 +14276,8 @@ function createServer() {
         recognizedStatusCount: result.recognizedStatusCount,
         statusCheckedCount: result.statusCheckedCount,
         statusLookupTimedOut: result.statusLookupTimedOut,
+        strategy: result.strategy,
+        statusIds: result.statusIds || {},
         syncedAt: new Date().toISOString()
       });
     } catch (error) {
@@ -17286,6 +17383,7 @@ module.exports = {
   normalizeCoreBridgeWipOrder,
   normalizeCoreBridgeOrder,
   pickCoreBridgeOrderStatusResponse,
+  pickCoreBridgeOrderStatusId,
   pickCoreBridgeWipStatus,
   startServer
 };
