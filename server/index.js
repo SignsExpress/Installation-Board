@@ -8571,6 +8571,11 @@ function pickCoreBridgeOrderStatusId(record) {
   return Number.isInteger(numericValue) && numericValue >= 0 ? numericValue : null;
 }
 
+function getCoreBridgeWipStatusFromId(value) {
+  const statusId = Number(value);
+  return Number.isInteger(statusId) ? COREBRIDGE_WIP_STATUS_BY_ID.get(statusId) || "" : "";
+}
+
 function normalizeCoreBridgeWipOrder(record, index = 0) {
   const order = normalizeCoreBridgeOrder(record, index);
   const flat = flattenRecord(record);
@@ -8634,29 +8639,7 @@ async function fillCoreBridgeOrderStatuses(config, rows = []) {
 }
 
 async function discoverCoreBridgeWipStatusIds(config, records = []) {
-  const representatives = new Map();
-  records.forEach((record) => {
-    const statusId = pickCoreBridgeOrderStatusId(record);
-    const orderId = normalizeCoreBridgeOrder(record, 0).id;
-    if (statusId !== null && orderId && !representatives.has(statusId)) {
-      representatives.set(statusId, orderId);
-    }
-  });
-
-  const discovered = new Map(COREBRIDGE_WIP_STATUS_BY_ID);
-  const probes = [];
-  await Promise.all([...representatives.entries()].map(async ([statusId, orderId]) => {
-    try {
-      const detail = await fetchCoreBridgeOrderDetail(config, orderId);
-      probes.push({ statusId, orderId, status: detail.status || "" });
-      if (isCoreBridgeWipStatus(detail.status)) {
-        discovered.set(statusId, String(detail.status).trim());
-      }
-    } catch (error) {
-      probes.push({ statusId, orderId, error: error.message || "Detail lookup failed" });
-    }
-  }));
-  return { statusIds: discovered, probes };
+  return new Map(COREBRIDGE_WIP_STATUS_BY_ID);
 }
 
 async function fetchCoreBridgeOrdersByStatus(config, statusId, statusName) {
@@ -8733,14 +8716,7 @@ async function fetchCoreBridgeWipOrders() {
         attempts.push(`EMPTY ${url}`);
         continue;
       }
-      const statusDiscovery = await discoverCoreBridgeWipStatusIds(config, records);
-      const statusIds = statusDiscovery.statusIds;
-      const sampleStatusFields = records.slice(0, 5).map((record) => ({
-        orderNumber: normalizeCoreBridgeOrder(record, 0).orderReference,
-        fields: Object.fromEntries(
-          Object.entries(flattenRecord(record)).filter(([key]) => /status/i.test(key))
-        )
-      }));
+      const statusIds = await discoverCoreBridgeWipStatusIds(config, records);
       if (statusIds.size) {
         const statusRows = (await Promise.all(
           [...statusIds.entries()].map(([statusId, statusName]) =>
@@ -8757,8 +8733,6 @@ async function fetchCoreBridgeWipOrders() {
           statusCheckedCount: statusIds.size,
           statusLookupTimedOut: false,
           statusIds: Object.fromEntries(statusIds),
-          statusProbes: statusDiscovery.probes,
-          sampleStatusFields,
           sourceUrl: url,
           strategy: "status-filter"
         };
@@ -8775,8 +8749,6 @@ async function fetchCoreBridgeWipOrders() {
         recognizedStatusCount: normalizedRows.filter((row) => isCoreBridgeWipStatus(row.orderStatus)).length,
         statusCheckedCount: statusLookup.checkedCount,
         statusLookupTimedOut: statusLookup.timedOut,
-        statusProbes: statusDiscovery.probes,
-        sampleStatusFields,
         sourceUrl: url,
         strategy: "recent-orders"
       };
@@ -8788,28 +8760,6 @@ async function fetchCoreBridgeWipOrders() {
   const error = new Error(`CoreBridge WIP sync failed. Tried: ${attempts.join(" | ") || "no endpoints"}`);
   error.statusCode = 502;
   throw error;
-}
-
-async function logCoreBridgeWipProbe() {
-  try {
-    const result = await fetchCoreBridgeWipOrders();
-    const statusCounts = result.rows.reduce((counts, row) => {
-      const status = String(row.orderStatus || "Unknown");
-      counts[status] = (counts[status] || 0) + 1;
-      return counts;
-    }, {});
-    console.log("[corebridge-wip-probe]", JSON.stringify({
-      count: result.rows.length,
-      statusCounts,
-      statusIds: result.statusIds || {},
-      statusProbes: result.statusProbes || [],
-      sampleStatusFields: result.sampleStatusFields || [],
-      strategy: result.strategy,
-      references: result.rows.map((row) => row.orderNumber).sort()
-    }));
-  } catch (error) {
-    console.error("[corebridge-wip-probe] failed", error.message || error);
-  }
 }
 
 function getCoreBridgeReferenceVariants(reference = "") {
@@ -17402,9 +17352,6 @@ async function startServer() {
     const server = app.listen(PORT, HOST, () => {
       console.log(`Installation board server running on http://${HOST}:${PORT}`);
       console.log(`Installation board data file: ${getDataFile()}`);
-      if (process.env.NODE_ENV === "production") {
-        setTimeout(() => logCoreBridgeWipProbe(), 1000).unref();
-      }
       resolve(server);
     });
   });
@@ -17422,6 +17369,7 @@ module.exports = {
   compactHistoricalInstallJob,
   createServer,
   getHistoricalInstallCutoffIso,
+  getCoreBridgeWipStatusFromId,
   getUkBankHolidays,
   isCoreBridgeWipStatus,
   normalizeCoreBridgeWipOrder,

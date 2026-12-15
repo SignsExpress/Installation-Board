@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
+  getCoreBridgeWipStatusFromId,
   isCoreBridgeWipStatus,
   normalizeCoreBridgeWipOrder,
   pickCoreBridgeOrderStatusId,
@@ -42,4 +43,12 @@ test("reads the numeric CoreBridge order status used by the statusid filter", ()
   assert.equal(pickCoreBridgeOrderStatusId({ OrderStatusID: 2 }), 2);
   assert.equal(pickCoreBridgeOrderStatusId({ EnumOrderOrderStatus: { ID: 4, Name: "WIP" } }), 4);
   assert.equal(pickCoreBridgeOrderStatusId({ Status: "WIP" }), null);
+});
+
+test("maps CoreBridge's fixed production status IDs", () => {
+  assert.equal(getCoreBridgeWipStatusFromId(21), "Pre-WIP");
+  assert.equal(getCoreBridgeWipStatusFromId(22), "WIP");
+  assert.equal(getCoreBridgeWipStatusFromId(23), "Built");
+  assert.equal(getCoreBridgeWipStatusFromId(24), "Invoicing");
+  assert.equal(getCoreBridgeWipStatusFromId(25), "");
 });
