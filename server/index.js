@@ -8638,17 +8638,19 @@ async function discoverCoreBridgeWipStatusIds(config, records = []) {
   });
 
   const discovered = new Map();
+  const probes = [];
   await Promise.all([...representatives.entries()].map(async ([statusId, orderId]) => {
     try {
       const detail = await fetchCoreBridgeOrderDetail(config, orderId);
+      probes.push({ statusId, orderId, status: detail.status || "" });
       if (isCoreBridgeWipStatus(detail.status)) {
         discovered.set(statusId, String(detail.status).trim());
       }
     } catch (error) {
-      // A single representative must not prevent the remaining statuses being discovered.
+      probes.push({ statusId, orderId, error: error.message || "Detail lookup failed" });
     }
   }));
-  return discovered;
+  return { statusIds: discovered, probes };
 }
 
 async function fetchCoreBridgeOrdersByStatus(config, statusId, statusName) {
@@ -8725,7 +8727,14 @@ async function fetchCoreBridgeWipOrders() {
         attempts.push(`EMPTY ${url}`);
         continue;
       }
-      const statusIds = await discoverCoreBridgeWipStatusIds(config, records);
+      const statusDiscovery = await discoverCoreBridgeWipStatusIds(config, records);
+      const statusIds = statusDiscovery.statusIds;
+      const sampleStatusFields = records.slice(0, 5).map((record) => ({
+        orderNumber: normalizeCoreBridgeOrder(record, 0).orderReference,
+        fields: Object.fromEntries(
+          Object.entries(flattenRecord(record)).filter(([key]) => /status/i.test(key))
+        )
+      }));
       if (statusIds.size) {
         const statusRows = (await Promise.all(
           [...statusIds.entries()].map(([statusId, statusName]) =>
@@ -8742,6 +8751,8 @@ async function fetchCoreBridgeWipOrders() {
           statusCheckedCount: statusIds.size,
           statusLookupTimedOut: false,
           statusIds: Object.fromEntries(statusIds),
+          statusProbes: statusDiscovery.probes,
+          sampleStatusFields,
           sourceUrl: url,
           strategy: "status-filter"
         };
@@ -8758,6 +8769,8 @@ async function fetchCoreBridgeWipOrders() {
         recognizedStatusCount: normalizedRows.filter((row) => isCoreBridgeWipStatus(row.orderStatus)).length,
         statusCheckedCount: statusLookup.checkedCount,
         statusLookupTimedOut: statusLookup.timedOut,
+        statusProbes: statusDiscovery.probes,
+        sampleStatusFields,
         sourceUrl: url,
         strategy: "recent-orders"
       };
@@ -8783,6 +8796,8 @@ async function logCoreBridgeWipProbe() {
       count: result.rows.length,
       statusCounts,
       statusIds: result.statusIds || {},
+      statusProbes: result.statusProbes || [],
+      sampleStatusFields: result.sampleStatusFields || [],
       strategy: result.strategy,
       references: result.rows.map((row) => row.orderNumber).sort()
     }));
