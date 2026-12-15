@@ -46,6 +46,12 @@ const DEFAULT_COREBRIDGE_ORDER_PATH = "/core/api/order";
 const DEFAULT_COREBRIDGE_ESTIMATE_PATH = "/core/api/estimate";
 const DEFAULT_COREBRIDGE_INVOICE_PATH = "/core/api/invoice";
 const DEFAULT_COREBRIDGE_MATERIAL_PATH = "/core/api/material";
+const COREBRIDGE_WIP_STATUS_BY_ID = new Map([
+  [21, "Pre-WIP"],
+  [22, "WIP"],
+  [23, "Built"],
+  [24, "Invoicing"]
+]);
 const coreBridgeLineItemCategoryCache = new Map();
 const SESSION_COOKIE_NAME = "installation_board_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
@@ -8637,7 +8643,7 @@ async function discoverCoreBridgeWipStatusIds(config, records = []) {
     }
   });
 
-  const discovered = new Map();
+  const discovered = new Map(COREBRIDGE_WIP_STATUS_BY_ID);
   const probes = [];
   await Promise.all([...representatives.entries()].map(async ([statusId, orderId]) => {
     try {
