@@ -7409,7 +7409,7 @@ function isWipPlaceholderDescription(value) {
 function needsWipCoreBridgeEnrichment(card = {}) {
   return Boolean(
     normalizeWipOrderReference(card.orderNumber) &&
-      (isWipPlaceholderDescription(card.description) || !String(card.salesperson || "").trim() || String(card.salesperson || "").trim() === "-")
+      (!String(card.company || "").trim() || isWipPlaceholderDescription(card.description) || !String(card.salesperson || "").trim() || String(card.salesperson || "").trim() === "-")
   );
 }
 
@@ -7419,7 +7419,13 @@ function mergeWipCardEnrichment(card, enrichment) {
   const nextCard = { ...card };
   let changed = false;
   const description = String(enrichment.description || "").trim();
+  const company = String(enrichment.company || enrichment.customerName || "").trim();
   const salesperson = getWipSalesperson(enrichment.salesperson);
+
+  if (company && !String(nextCard.company || "").trim()) {
+    nextCard.company = company;
+    changed = true;
+  }
 
   if (description && isWipPlaceholderDescription(nextCard.description)) {
     nextCard.description = description;

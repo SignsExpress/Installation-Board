@@ -66,6 +66,16 @@ test("maps the CoreBridge pre-tax order value onto WIP cards", () => {
   assert.equal(card.preTaxTotal, 1842.75);
 });
 
+test("maps nested CoreBridge company names onto WIP cards", () => {
+  const card = normalizeCoreBridgeWipOrder({
+    ID: 12355,
+    FormattedNumber: "ORD-12355",
+    OrderStatusID: 22,
+    Company: { CompanyName: "Fazila Foods Ltd" }
+  });
+  assert.equal(card.company, "Fazila Foods Ltd");
+});
+
 test("finds an invoiced date in CoreBridge status history", () => {
   assert.equal(
     findCoreBridgeInvoicedDate({

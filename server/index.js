@@ -4981,7 +4981,7 @@ function buildStoredWipEnrichmentIndex(store = {}) {
     const usableDescription = !isWipEnrichmentPlaceholderDescription(description) ? description : "";
     const usableSalesperson = salesperson && salesperson !== "-" ? salesperson : "";
 
-    if (!usableDescription && !usableSalesperson) return;
+    if (!usableDescription && !usableSalesperson && !company) return;
 
     if (reference) {
       const key = getCoreBridgeReferenceFamilyKey(reference);
@@ -5016,9 +5016,9 @@ function buildStoredWipEnrichmentIndex(store = {}) {
 function getStoredWipEnrichment(index, orderNumber = "", company = "") {
   const reference = normalizeWipEnrichmentReference(orderNumber);
   const match = reference ? index.byReferenceFamily.get(getCoreBridgeReferenceFamilyKey(reference)) : null;
-  if (match && (match.description || match.salesperson)) return match;
+  if (match && (match.description || match.salesperson || match.company)) return match;
   const companyMatch = index.byCompany.get(normalizeWipEnrichmentCompany(company));
-  if (!companyMatch || (!companyMatch.description && !companyMatch.salesperson)) return null;
+  if (!companyMatch || (!companyMatch.description && !companyMatch.salesperson && !companyMatch.company)) return null;
   return companyMatch;
 }
 
@@ -7901,8 +7901,14 @@ function normalizeCoreBridgeOrder(record, index) {
     customerName: pickFirst(flat, [
       "company.displayname",
       "company.name",
+      "company.companyname",
+      "company.businessname",
+      "company.primaryname",
       "company.longname",
       "company.legalname",
+      "customer.displayname",
+      "customer.name",
+      "customer.companyname",
       "contactcompany",
       "customername",
       "customer",
@@ -14510,13 +14516,14 @@ function createServer() {
           if (storedMatch) {
             enrichments[orderNumber] = {
               orderNumber: storedMatch.orderNumber || orderNumber,
+              company: storedMatch.company || "",
               description: storedMatch.description || "",
               salesperson: storedMatch.salesperson || "",
               source: storedMatch.source || "saved portal data"
             };
           }
 
-          if (enrichments[orderNumber]?.description && enrichments[orderNumber]?.salesperson) {
+          if (enrichments[orderNumber]?.company && enrichments[orderNumber]?.description && enrichments[orderNumber]?.salesperson) {
             continue;
           }
 
@@ -14525,6 +14532,7 @@ function createServer() {
             enrichments[orderNumber] = {
               ...(enrichments[orderNumber] || {}),
               orderNumber: normalizeReference(match.orderReference) || enrichments[orderNumber]?.orderNumber || orderNumber,
+              company: enrichments[orderNumber]?.company || String(match.customerName || "").replace(/\s+/g, " ").trim(),
               description: enrichments[orderNumber]?.description || String(match.description || "").replace(/\s+/g, " ").trim(),
               salesperson: enrichments[orderNumber]?.salesperson || String(match.salesperson || "").replace(/\s+/g, " ").trim(),
               source: enrichments[orderNumber]?.source || "CoreBridge",
@@ -17540,6 +17548,9 @@ async function startServer() {
     const server = app.listen(PORT, HOST, () => {
       console.log(`Installation board server running on http://${HOST}:${PORT}`);
       console.log(`Installation board data file: ${getDataFile()}`);
+      fetchCoreBridgeMonthlyInvoicedTotal()
+        .then((result) => console.log("CoreBridge startup invoice diagnostic.", result))
+        .catch((error) => console.warn("CoreBridge startup invoice diagnostic failed.", error.message || error));
       resolve(server);
     });
   });
