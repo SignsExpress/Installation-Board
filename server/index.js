@@ -8920,84 +8920,46 @@ async function fetchCoreBridgeWipOrders() {
     throw error;
   }
 
-  const plans = [
-    buildCoreBridgeOrderUrl(config, {
-      take: 500,
-      sortBy: "-modifiedDT",
-      companylevel: "full",
-      contactlevel: "full",
-      destinationlevel: "full"
-    }),
-    buildCoreBridgeOrderUrl(config, { take: 500, sortBy: "-modifiedDT" })
-  ];
-  const attempts = [];
-
-  for (const url of plans) {
-    try {
-      const response = await fetchWithTimeout(url, {
-        headers: {
-          Authorization: `Bearer ${config.token}`,
-          "Ocp-Apim-Subscription-Key": config.subscriptionKey,
-          Accept: "application/json"
-        }
-      });
-      if (!response.ok) {
-        attempts.push(`${response.status} ${url}`);
-        continue;
-      }
-      const body = await response.json();
-      const records = extractCoreBridgeRecords(body);
-      if (!records.length) {
-        attempts.push(`EMPTY ${url}`);
-        continue;
-      }
-      const statusIds = await discoverCoreBridgeWipStatusIds(config, records);
-      if (statusIds.size) {
-        const statusRows = (await Promise.all(
-          [...statusIds.entries()].map(([statusId, statusName]) =>
-            fetchCoreBridgeOrdersByStatus(config, statusId, statusName)
-          )
-        )).flat();
-        const rows = statusRows
-          .filter((row) => /^(ORD|ORDS)-/i.test(row.orderNumber))
-          .map(({ _coreBridgeId, ...row }) => row);
-        return {
-          rows,
-          inspectedCount: records.length,
-          recognizedStatusCount: statusRows.length,
-          statusCheckedCount: statusIds.size,
-          statusLookupTimedOut: false,
-          statusIds: Object.fromEntries(statusIds),
-          sourceUrl: url,
-          strategy: "status-filter"
-        };
-      }
-
-      const normalizedRows = records.map((record, index) => normalizeCoreBridgeWipOrder(record, index));
-      const statusLookup = await fillCoreBridgeOrderStatuses(config, normalizedRows);
-      const rows = normalizedRows
-        .filter((row) => /^(ORD|ORDS)-/i.test(row.orderNumber) && isCoreBridgeWipStatus(row.orderStatus))
-        .map(({ _coreBridgeId, ...row }) => row);
-      return {
-        rows,
-        inspectedCount: records.length,
-        recognizedStatusCount: normalizedRows.filter((row) => isCoreBridgeWipStatus(row.orderStatus)).length,
-        statusCheckedCount: statusLookup.checkedCount,
-        statusLookupTimedOut: statusLookup.timedOut,
-        sourceUrl: url,
-        strategy: "recent-orders"
-      };
-    } catch (error) {
-      attempts.push(`ERR ${url} ${error.message || "Request failed"}`);
-    }
+  const statusIds = await discoverCoreBridgeWipStatusIds(config);
+  const startedAt = Date.now();
+  try {
+    const statusRows = (await Promise.all(
+      [...statusIds.entries()].map(async ([statusId, statusName]) => {
+        const statusStartedAt = Date.now();
+        const rows = await fetchCoreBridgeOrdersByStatus(config, statusId, statusName);
+        console.log("CoreBridge WIP status fetched.", JSON.stringify({
+          statusId,
+          statusName,
+          count: rows.length,
+          durationMs: Date.now() - statusStartedAt
+        }));
+        return rows;
+      })
+    )).flat();
+    const rows = statusRows
+      .filter((row) => /^(ORD|ORDS)-/i.test(row.orderNumber))
+      .map(({ _coreBridgeId, ...row }) => row);
+    console.log("CoreBridge WIP sync fetched.", JSON.stringify({
+      count: rows.length,
+      durationMs: Date.now() - startedAt
+    }));
+    return {
+      rows,
+      inspectedCount: statusRows.length,
+      recognizedStatusCount: statusRows.length,
+      statusCheckedCount: statusIds.size,
+      statusLookupTimedOut: false,
+      statusIds: Object.fromEntries(statusIds),
+      strategy: "status-filter"
+    };
+  } catch (error) {
+    const rateLimited = /\b429\b/.test(String(error?.message || ""));
+    const syncError = new Error(rateLimited
+      ? "CoreBridge is temporarily rate limiting WIP sync. Please wait one minute and try again."
+      : `CoreBridge WIP sync failed: ${error.message || "Request failed"}`);
+    syncError.statusCode = rateLimited ? 429 : 502;
+    throw syncError;
   }
-
-  const rateLimited = attempts.some((attempt) => /\b429\b/.test(attempt));
-  const error = new Error(rateLimited
-    ? "CoreBridge is busy and has asked the portal to slow down. Please wait a moment and try the sync again."
-    : `CoreBridge WIP sync failed. Tried: ${attempts.join(" | ") || "no endpoints"}`);
-  error.statusCode = 502;
-  throw error;
 }
 
 function getCoreBridgeReferenceVariants(reference = "") {
