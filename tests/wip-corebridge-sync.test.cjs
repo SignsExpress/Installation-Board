@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
+  findCoreBridgeInvoicedDate,
   getCoreBridgeWipStatusFromId,
   isCoreBridgeWipStatus,
   normalizeCoreBridgeWipOrder,
@@ -61,4 +62,16 @@ test("maps the CoreBridge pre-tax order value onto WIP cards", () => {
     PricePreTax: 1842.75
   });
   assert.equal(card.preTaxTotal, 1842.75);
+});
+
+test("finds an invoiced date in CoreBridge status history", () => {
+  assert.equal(
+    findCoreBridgeInvoicedDate({
+      OrderStatusLog: [
+        { OrderStatusID: 24, OrderStatusStartDT: "2026-12-01T09:00:00Z" },
+        { OrderStatusID: 25, OrderStatusStartDT: "2026-12-12T14:30:00Z" }
+      ]
+    }),
+    "2026-12-12T14:30:00.000Z"
+  );
 });

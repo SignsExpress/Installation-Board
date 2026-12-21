@@ -7860,6 +7860,12 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
   const [wipAvailabilityMap, setWipAvailabilityMap] = useState({});
   const [countMode, setCountMode] = useState(false);
   const [countedCardIds, setCountedCardIds] = useState([]);
+  const [invoicingHighlightMode, setInvoicingHighlightMode] = useState(false);
+  const [invoicingHighlightedIds, setInvoicingHighlightedIds] = useState([]);
+  const [invoicingDocument, setInvoicingDocument] = useState(null);
+  const [invoicedMonthTotal, setInvoicedMonthTotal] = useState(null);
+  const [invoicedMonthError, setInvoicedMonthError] = useState("");
+  const [invoicingPdfCreating, setInvoicingPdfCreating] = useState(false);
   const [multiDayCardId, setMultiDayCardId] = useState("");
   const [multiDaySelection, setMultiDaySelection] = useState([]);
   const [detailCardId, setDetailCardId] = useState("");
@@ -8251,6 +8257,117 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
     setCountedCardIds((current) => current.includes(cardId) ? current.filter((id) => id !== cardId) : [...current, cardId]);
   }
 
+  function toggleInvoicingHighlightedCard(cardId) {
+    setInvoicingHighlightedIds((current) => current.includes(cardId) ? current.filter((id) => id !== cardId) : [...current, cardId]);
+  }
+
+  async function finishInvoicingHighlight() {
+    const selectedCards = cards.filter((card) => invoicingHighlightedIds.includes(card.id));
+    if (!selectedCards.length) return;
+    setInvoicingDocument(selectedCards.map((card) => ({
+      id: card.id,
+      orderNumber: card.orderNumber,
+      company: card.company || "",
+      description: card.description || "",
+      value: parseWipMoney(card.preTaxTotal),
+      completionDate: "",
+      notes: ""
+    })));
+    setInvoicingHighlightMode(false);
+    setInvoicedMonthTotal(null);
+    setInvoicedMonthError("");
+    try {
+      const month = getLocalTodayIso().slice(0, 7);
+      const response = await fetch(`/api/wip-board/invoiced-month-total?month=${encodeURIComponent(month)}`);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || "Could not load this month's invoiced total.");
+      setInvoicedMonthTotal(Number(payload.total || 0));
+    } catch (error) {
+      console.error(error);
+      setInvoicedMonthError("CoreBridge month total unavailable");
+    }
+  }
+
+  function updateInvoicingDocumentRow(id, field, value) {
+    setInvoicingDocument((current) => (current || []).map((row) => row.id === id ? { ...row, [field]: value } : row));
+  }
+
+  async function createInvoicingHandoverPdf() {
+    if (!invoicingDocument?.length || invoicingPdfCreating) return;
+    setInvoicingPdfCreating(true);
+    try {
+      const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
+      const pdf = await PDFDocument.create();
+      const regular = await pdf.embedFont(StandardFonts.Helvetica);
+      const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+      const pageWidth = 595.28;
+      const pageHeight = 841.89;
+      const margin = 34;
+      const selectedTotal = invoicingDocument.reduce((sum, row) => sum + Number(row.value || 0), 0);
+      const wrap = (text, font, size, maxWidth) => {
+        const words = String(text || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+        const lines = [];
+        let line = "";
+        words.forEach((word) => {
+          const candidate = line ? `${line} ${word}` : word;
+          if (font.widthOfTextAtSize(candidate, size) <= maxWidth) line = candidate;
+          else { if (line) lines.push(line); line = word; }
+        });
+        if (line) lines.push(line);
+        return lines.length ? lines : [""];
+      };
+      const money = (value) => `GBP ${Number(value || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      let page;
+      let y;
+      let pageNumber = 0;
+      const addPage = () => {
+        page = pdf.addPage([pageWidth, pageHeight]);
+        pageNumber += 1;
+        page.drawText("WIP jobs highlighted for invoicing", { x: margin, y: pageHeight - 48, size: 17, font: bold, color: rgb(0.12, 0.16, 0.25) });
+        page.drawText(`Prepared ${new Date().toLocaleDateString("en-GB")}`, { x: margin, y: pageHeight - 68, size: 8.5, font: regular, color: rgb(0.35, 0.4, 0.5) });
+        if (pageNumber === 1) {
+          page.drawText(`Selected to invoice: ${money(selectedTotal)}`, { x: margin, y: pageHeight - 94, size: 10, font: bold });
+          const monthText = invoicedMonthTotal === null ? "CoreBridge invoiced this month: unavailable" : `CoreBridge invoiced this month: ${money(invoicedMonthTotal)}`;
+          page.drawText(monthText, { x: 220, y: pageHeight - 94, size: 10, font: bold });
+          if (invoicedMonthTotal !== null) page.drawText(`Projected month total: ${money(invoicedMonthTotal + selectedTotal)}`, { x: margin, y: pageHeight - 112, size: 10, font: bold });
+          y = pageHeight - 140;
+        } else y = pageHeight - 88;
+        page.drawText(`Page ${pageNumber}`, { x: pageWidth - 68, y: 20, size: 8, font: regular, color: rgb(0.45, 0.48, 0.55) });
+      };
+      addPage();
+      invoicingDocument.forEach((row) => {
+        const descriptionLines = wrap(row.description, regular, 8.5, 250).slice(0, 2);
+        const notesLines = wrap(row.notes, regular, 8.5, 220).slice(0, 4);
+        const rowHeight = Math.max(78, 42 + Math.max(descriptionLines.length, notesLines.length) * 11);
+        if (y - rowHeight < 42) addPage();
+        page.drawRectangle({ x: margin, y: y - rowHeight, width: pageWidth - margin * 2, height: rowHeight, borderWidth: 0.75, borderColor: rgb(0.78, 0.82, 0.88) });
+        page.drawLine({ start: { x: 330, y }, end: { x: 330, y: y - rowHeight }, thickness: 0.75, color: rgb(0.78, 0.82, 0.88) });
+        page.drawText(row.orderNumber, { x: margin + 10, y: y - 17, size: 10, font: bold });
+        page.drawText(money(row.value), { x: 235, y: y - 17, size: 9, font: bold });
+        page.drawText(row.company || "No customer", { x: margin + 10, y: y - 32, size: 9, font: bold });
+        descriptionLines.forEach((line, index) => page.drawText(line, { x: margin + 10, y: y - 47 - index * 11, size: 8.5, font: regular }));
+        page.drawText("Completion date", { x: 340, y: y - 17, size: 7.5, font: bold, color: rgb(0.35, 0.4, 0.5) });
+        page.drawText(row.completionDate ? new Date(`${row.completionDate}T12:00:00`).toLocaleDateString("en-GB") : "________________", { x: 430, y: y - 17, size: 9, font: regular });
+        page.drawText("Notes", { x: 340, y: y - 34, size: 7.5, font: bold, color: rgb(0.35, 0.4, 0.5) });
+        notesLines.forEach((line, index) => page.drawText(line, { x: 340, y: y - 48 - index * 11, size: 8.5, font: regular }));
+        y -= rowHeight + 8;
+      });
+      const bytes = await pdf.save();
+      const blob = new Blob([bytes], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `WIP-invoicing-${getLocalTodayIso()}.pdf`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      console.error(error);
+      window.alert("Could not create the invoicing PDF.");
+    } finally {
+      setInvoicingPdfCreating(false);
+    }
+  }
+
   function clearWipCards() {
     if (!window.confirm("Clear all WIP cards from the shared WIP board?")) return;
     completionReviewCardsRef.current = [];
@@ -8406,6 +8523,10 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
   const countedTotal = cards
     .filter((card) => countedCardIds.includes(card.id))
     .reduce((total, card) => total + parseWipMoney(card.preTaxTotal), 0);
+  const invoicingHighlightedTotal = cards
+    .filter((card) => invoicingHighlightedIds.includes(card.id))
+    .reduce((total, card) => total + parseWipMoney(card.preTaxTotal), 0);
+  const invoicingDocumentTotal = (invoicingDocument || []).reduce((total, row) => total + Number(row.value || 0), 0);
   const multiDayCard = cards.find((card) => card.id === multiDayCardId);
   const detailCard = cards.find((card) => card.id === detailCardId);
 
@@ -8427,10 +8548,27 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
               <button
                 type="button"
                 className={"ghost-button" + (countMode ? " active" : "")}
-                onClick={() => setCountMode((value) => !value)}
+                onClick={() => {
+                  setInvoicingHighlightMode(false);
+                  setInvoicingHighlightedIds([]);
+                  setCountMode((value) => !value);
+                }}
                 disabled={!cards.length}
               >
                 Count value
+              </button>
+              <button
+                type="button"
+                className={"ghost-button" + (invoicingHighlightMode ? " active" : "")}
+                onClick={() => {
+                  setCountMode(false);
+                  setCountedCardIds([]);
+                  setInvoicingHighlightMode((value) => !value);
+                  if (invoicingHighlightMode) setInvoicingHighlightedIds([]);
+                }}
+                disabled={!cards.length}
+              >
+                Highlight for invoicing
               </button>
               <button type="button" className="ghost-button" onClick={() => window.print()} disabled={!cards.length}>Print</button>
             </div>
@@ -8442,6 +8580,15 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
               <span>{countedCardIds.length} cards</span>
               <b>{formatProFormaMoney(countedTotal)}</b>
               {countedCardIds.length ? <button type="button" onClick={() => setCountedCardIds([])}>Reset</button> : null}
+            </div>
+          ) : null}
+          {invoicingHighlightMode || invoicingHighlightedIds.length ? (
+            <div className="wip-count-summary wip-invoicing-summary">
+              <strong>{invoicingHighlightMode ? "Select jobs to invoice" : "Jobs selected for invoicing"}</strong>
+              <span>{invoicingHighlightedIds.length} cards</span>
+              <b>{formatProFormaMoney(invoicingHighlightedTotal)}</b>
+              {invoicingHighlightedIds.length ? <button type="button" onClick={finishInvoicingHighlight}>Finish</button> : null}
+              {invoicingHighlightedIds.length ? <button type="button" onClick={() => setInvoicingHighlightedIds([])}>Reset</button> : null}
             </div>
           ) : null}
           <div className="wip-tabs">
@@ -8479,9 +8626,9 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
                   assigneeOptions={wipAssigneeOptions}
                   onDropCard={moveCard}
                   onDragStart={onDragStart}
-                  countMode={countMode}
-                  countedCardIds={countedCardIds}
-                  onToggleCount={toggleCountedCard}
+                  countMode={countMode || invoicingHighlightMode}
+                  countedCardIds={invoicingHighlightMode ? invoicingHighlightedIds : countedCardIds}
+                  onToggleCount={invoicingHighlightMode ? toggleInvoicingHighlightedCard : toggleCountedCard}
                   onMultiDay={openMultiDay}
                   onOpenDetails={(card) => setDetailCardId(card.id)}
                 />
@@ -8497,9 +8644,9 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
               assigneeOptions={wipAssigneeOptions}
               onDropCard={moveCard}
               onDragStart={onDragStart}
-              countMode={countMode}
-              countedCardIds={countedCardIds}
-              onToggleCount={toggleCountedCard}
+              countMode={countMode || invoicingHighlightMode}
+              countedCardIds={invoicingHighlightMode ? invoicingHighlightedIds : countedCardIds}
+              onToggleCount={invoicingHighlightMode ? toggleInvoicingHighlightedCard : toggleCountedCard}
               onMultiDay={openMultiDay}
               onOpenDetails={(card) => setDetailCardId(card.id)}
             />
@@ -8516,9 +8663,9 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
                   assigneeOptions={wipAssigneeOptions}
                   onDropCard={moveCard}
                   onDragStart={onDragStart}
-                  countMode={countMode}
-                  countedCardIds={countedCardIds}
-                  onToggleCount={toggleCountedCard}
+                  countMode={countMode || invoicingHighlightMode}
+                  countedCardIds={invoicingHighlightMode ? invoicingHighlightedIds : countedCardIds}
+                  onToggleCount={invoicingHighlightMode ? toggleInvoicingHighlightedCard : toggleCountedCard}
                   onMultiDay={openMultiDay}
                   onOpenDetails={(card) => setDetailCardId(card.id)}
                 />
@@ -8568,6 +8715,50 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
                 <div className="wip-modal-actions">
                   <button type="button" className="ghost-button" onClick={() => setDetailCardId("")}>Close</button>
                   <button type="button" className="danger-button" onClick={() => removeWipCardForever(detailCard)}>Remove from WIP forever</button>
+                </div>
+              </div>
+            </div></WipModalPortal>
+          ) : null}
+          {invoicingDocument ? (
+            <WipModalPortal><div className="wip-modal-backdrop" role="dialog" aria-modal="true">
+              <div className="wip-modal wip-invoicing-modal">
+                <div className="wip-modal-head">
+                  <div>
+                    <span>Invoice handover</span>
+                    <h2>Jobs highlighted for invoicing</h2>
+                    <p>Add completion dates and any notes for accounts.</p>
+                  </div>
+                  <button type="button" onClick={() => setInvoicingDocument(null)}>x</button>
+                </div>
+                <div className="wip-invoicing-totals">
+                  <span><small>Selected to invoice</small><strong>{formatProFormaMoney(invoicingDocumentTotal)}</strong></span>
+                  <span><small>CoreBridge invoiced this month</small><strong>{invoicedMonthTotal === null ? (invoicedMonthError || "Loading...") : formatProFormaMoney(invoicedMonthTotal)}</strong></span>
+                  <span><small>Projected month total</small><strong>{invoicedMonthTotal === null ? "-" : formatProFormaMoney(invoicedMonthTotal + invoicingDocumentTotal)}</strong></span>
+                </div>
+                <div className="wip-invoicing-list">
+                  {invoicingDocument.map((row) => (
+                    <article key={row.id} className="wip-invoicing-row">
+                      <div className="wip-invoicing-job">
+                        <div><strong>{row.orderNumber}</strong><b>{formatProFormaMoney(row.value)}</b></div>
+                        <span>{row.company || "No customer"}</span>
+                        <p>{row.description || "No description"}</p>
+                      </div>
+                      <label>
+                        <span>Completion date</span>
+                        <input type="date" value={row.completionDate} onChange={(event) => updateInvoicingDocumentRow(row.id, "completionDate", event.target.value)} />
+                      </label>
+                      <label>
+                        <span>Notes</span>
+                        <textarea rows="3" value={row.notes} onChange={(event) => updateInvoicingDocumentRow(row.id, "notes", event.target.value)} placeholder="Notes for accounts" />
+                      </label>
+                    </article>
+                  ))}
+                </div>
+                <div className="wip-modal-actions">
+                  <button type="button" className="ghost-button" onClick={() => setInvoicingDocument(null)} disabled={invoicingPdfCreating}>Cancel</button>
+                  <button type="button" className="primary-button" onClick={createInvoicingHandoverPdf} disabled={invoicingPdfCreating}>
+                    {invoicingPdfCreating ? "Creating PDF..." : "Create PDF"}
+                  </button>
                 </div>
               </div>
             </div></WipModalPortal>

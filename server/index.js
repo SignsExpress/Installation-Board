@@ -8678,6 +8678,87 @@ async function fetchCoreBridgeOrdersByStatus(config, statusId, statusName) {
   return rows;
 }
 
+function findCoreBridgeInvoicedDate(record) {
+  const candidates = [];
+  const visit = (value, path = "") => {
+    if (!value || typeof value !== "object") return;
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => visit(item, `${path}.${index}`));
+      return;
+    }
+    const flatObject = Object.fromEntries(Object.entries(value).map(([key, item]) => [String(key).toLowerCase(), item]));
+    const statusId = Number(flatObject.orderstatusid ?? flatObject.statusid);
+    const statusName = String(flatObject.name ?? flatObject.statusname ?? flatObject.displayname ?? "");
+    const isInvoiceEvent = statusId === 25 || /invoiced/.test(statusName.toLowerCase()) || /invoic/.test(path.toLowerCase());
+    if (isInvoiceEvent) {
+      ["invoiceddt", "invoiceddate", "invoicedatetime", "orderstatusstartdt", "startdt", "modifieddt", "datetime", "date", "value"]
+        .forEach((key) => {
+          const parsed = Date.parse(String(flatObject[key] || ""));
+          if (Number.isFinite(parsed)) candidates.push(new Date(parsed).toISOString());
+        });
+    }
+    Object.entries(value).forEach(([key, item]) => visit(item, path ? `${path}.${key}` : key));
+  };
+  visit(record);
+  return candidates.sort()[0] || "";
+}
+
+async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
+  const month = /^\d{4}-\d{2}$/.test(String(monthValue || ""))
+    ? String(monthValue)
+    : new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit" })
+        .format(new Date())
+        .slice(0, 7);
+  const monthStart = `${month}-01T00:00:00.000Z`;
+  const nextMonthDate = new Date(`${month}-01T00:00:00.000Z`);
+  nextMonthDate.setUTCMonth(nextMonthDate.getUTCMonth() + 1);
+  const nextMonthStart = nextMonthDate.toISOString();
+  const config = getCoreBridgeConfig();
+  if (!config.token || !config.subscriptionKey) {
+    const error = new Error("CoreBridge is not configured yet.");
+    error.statusCode = 503;
+    throw error;
+  }
+
+  const recordsById = new Map();
+  const pageSize = 500;
+  for (let skip = 0; skip < 5000; skip += pageSize) {
+    const url = buildCoreBridgeOrderUrl(config, {
+      take: pageSize,
+      skip,
+      sortBy: "id",
+      modifiedOnOrAfterDate: monthStart,
+      orderstatusloglevel: "full",
+      keydatelevel: "full"
+    });
+    const response = await fetchWithTimeout(url, {
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        "Ocp-Apim-Subscription-Key": config.subscriptionKey,
+        Accept: "application/json"
+      }
+    });
+    if (!response.ok) throw new Error(`CoreBridge monthly invoice lookup failed (${response.status})`);
+    const page = extractCoreBridgeRecords(await response.json());
+    page.forEach((record, index) => {
+      const id = normalizeCoreBridgeOrder(record, skip + index).id;
+      recordsById.set(String(id), record);
+    });
+    if (page.length < pageSize) break;
+  }
+
+  const invoiced = [...recordsById.values()].filter((record) => {
+    const invoicedDate = findCoreBridgeInvoicedDate(record);
+    return invoicedDate && invoicedDate >= monthStart && invoicedDate < nextMonthStart;
+  });
+  const total = invoiced.reduce((sum, record) => sum + Number(normalizeCoreBridgeOrder(record, 0).jobTotalExVat || 0), 0);
+  return {
+    month,
+    count: invoiced.length,
+    total: Math.round(total * 100) / 100
+  };
+}
+
 async function fetchCoreBridgeWipOrders() {
   const config = getCoreBridgeConfig();
   if (!config.token || !config.subscriptionKey) {
@@ -14280,6 +14361,16 @@ function createServer() {
     }
   });
 
+  app.get("/api/wip-board/invoiced-month-total", async (request, response) => {
+    if (!requireBoardAccess(request, response)) return;
+    try {
+      response.json(await fetchCoreBridgeMonthlyInvoicedTotal(request.query.month));
+    } catch (error) {
+      console.error("Could not load CoreBridge monthly invoiced total.", error.message || error);
+      response.status(error.statusCode || 502).json({ error: error.message || "Could not load the monthly invoiced total." });
+    }
+  });
+
   app.get("/api/wip-board/install-context", async (request, response) => {
     if (!requireBoardAccess(request, response)) return;
     const start = parseIsoDate(String(request.query.start || "").trim());
@@ -17369,6 +17460,7 @@ module.exports = {
   buildBoardRows,
   compactHistoricalInstallJob,
   createServer,
+  findCoreBridgeInvoicedDate,
   getHistoricalInstallCutoffIso,
   getCoreBridgeWipStatusFromId,
   getUkBankHolidays,

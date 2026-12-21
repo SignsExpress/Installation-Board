@@ -20381,6 +20381,19 @@ button {
   cursor: pointer;
 }
 
+.wip-invoicing-summary {
+  border-color: #b9d8cf;
+  background: #f0faf7;
+  color: #135f4d;
+}
+
+.wip-invoicing-summary button:first-of-type {
+  border-radius: 9px;
+  background: #08745b;
+  color: #fff;
+  padding: 7px 12px;
+}
+
 .wip-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -20400,6 +20413,114 @@ button {
   border: 1px solid #d9e4f0;
   box-shadow: 0 24px 70px rgba(15, 23, 42, 0.28);
   padding: 18px;
+}
+
+.wip-invoicing-modal {
+  width: min(1040px, 100%);
+  max-height: calc(100vh - 48px);
+}
+
+.wip-invoicing-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.wip-invoicing-totals > span {
+  display: grid;
+  gap: 5px;
+  border: 1px solid #d7e5e0;
+  border-radius: 8px;
+  background: #f5fbf9;
+  padding: 11px 12px;
+}
+
+.wip-invoicing-totals small {
+  color: #5b716a;
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.wip-invoicing-totals strong {
+  color: #123f34;
+  font-size: 1rem;
+}
+
+.wip-invoicing-list {
+  display: grid;
+  gap: 8px;
+  max-height: 56vh;
+  overflow: auto;
+  padding-right: 4px;
+  margin-bottom: 16px;
+}
+
+.wip-invoicing-row {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.3fr) minmax(150px, 0.55fr) minmax(260px, 1fr);
+  gap: 12px;
+  align-items: start;
+  border: 1px solid #d9e4f0;
+  border-left: 4px solid #08745b;
+  border-radius: 8px;
+  padding: 11px;
+}
+
+.wip-invoicing-job > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wip-invoicing-job strong {
+  color: #5f3c74;
+}
+
+.wip-invoicing-job b {
+  color: #123f34;
+  white-space: nowrap;
+}
+
+.wip-invoicing-job span {
+  display: block;
+  margin-top: 3px;
+  color: #172033;
+  font-weight: 800;
+}
+
+.wip-invoicing-job p {
+  margin: 4px 0 0;
+  color: #52627a;
+  font-size: 0.78rem;
+}
+
+.wip-invoicing-row label {
+  display: grid;
+  gap: 5px;
+  color: #52627a;
+  font-size: 0.7rem;
+  font-weight: 800;
+}
+
+.wip-invoicing-row input,
+.wip-invoicing-row textarea {
+  width: 100%;
+  border: 1px solid #cfdbe8;
+  border-radius: 7px;
+  background: #fff;
+  padding: 8px 9px;
+  color: #172033;
+  font: inherit;
+  resize: vertical;
+}
+
+@media (max-width: 760px) {
+  .wip-invoicing-totals,
+  .wip-invoicing-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 .wip-import-progress-modal {
