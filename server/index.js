@@ -8863,8 +8863,10 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
   }
 
   const recordsById = new Map();
+  const statusBreakdown = {};
   const pageSize = 500;
   for (const statusId of COREBRIDGE_INVOICED_STATUS_IDS) {
+    const statusRecords = [];
     for (let skip = 0; skip < 5000; skip += pageSize) {
       const url = buildCoreBridgeOrderUrl(config, {
         statusid: statusId,
@@ -8886,9 +8888,21 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
       page.forEach((record, index) => {
         const id = normalizeCoreBridgeOrder(record, skip + index).id;
         recordsById.set(String(id), record);
+        statusRecords.push(record);
       });
       if (page.length < pageSize) break;
     }
+    const matchingRecords = statusRecords.filter((record) => {
+      const flat = flattenRecord(record);
+      const invoicedDate = findCoreBridgeInvoicedDate(record) || pickFirst(flat, ["orderstatusstartdt", "statusstartdt"]);
+      return invoicedDate && invoicedDate >= monthStart && invoicedDate < nextMonthStart;
+    });
+    statusBreakdown[statusId] = {
+      records: statusRecords.length,
+      matched: matchingRecords.length,
+      total: Math.round(matchingRecords.reduce((sum, record) => sum + Number(normalizeCoreBridgeOrder(record, 0).jobTotalExVat || 0), 0) * 100) / 100,
+      sampleDate: statusRecords[0] ? findCoreBridgeInvoicedDate(statusRecords[0]) : ""
+    };
   }
 
   const invoiced = [...recordsById.values()].filter((record) => {
@@ -8901,7 +8915,8 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
     month,
     count: invoiced.length,
     total: Math.round(total * 100) / 100,
-    source: "invoiced-order-statuses"
+    source: "invoiced-order-statuses",
+    statusBreakdown
   };
 }
 
