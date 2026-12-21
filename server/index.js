@@ -65,7 +65,8 @@ const PUSH_VAPID_PUBLIC_KEY_ENV = String(process.env.PUSH_VAPID_PUBLIC_KEY || ""
 const PUSH_VAPID_PRIVATE_KEY_ENV = String(process.env.PUSH_VAPID_PRIVATE_KEY || "").trim();
 let cachedPushKeys = null;
 let coreBridgeFetchQueue = Promise.resolve();
-let coreBridgeNextRequestAt = 0;
+let coreBridgeRequestTimes = [];
+let coreBridgeBlockedUntil = 0;
 const CREDIT_APPLICATION_TO = "accounts.preston@signs-express.co.uk";
 const CREDIT_APPLICATION_CC = [
   "matt.rutlidge@signs-express.co.uk",
@@ -12048,11 +12049,24 @@ function isCoreBridgeApiUrl(url) {
 
 function getRetryAfterMs(response) {
   const value = String(response?.headers?.get?.("retry-after") || "").trim();
-  if (!value) return 6500;
+  if (!value) return 60 * 1000;
   const seconds = Number(value);
-  if (Number.isFinite(seconds)) return Math.max(6500, seconds * 1000);
+  if (Number.isFinite(seconds)) return Math.max(1000, seconds * 1000);
   const retryDate = Date.parse(value);
-  return Number.isFinite(retryDate) ? Math.max(6500, retryDate - Date.now()) : 6500;
+  return Number.isFinite(retryDate) ? Math.max(1000, retryDate - Date.now()) : 60 * 1000;
+}
+
+async function waitForCoreBridgeAllowance() {
+  while (true) {
+    const now = Date.now();
+    coreBridgeRequestTimes = coreBridgeRequestTimes.filter((timestamp) => now - timestamp < 60 * 1000);
+    const rollingWindowWait = coreBridgeRequestTimes.length >= 10
+      ? Math.max(0, coreBridgeRequestTimes[0] + 60 * 1000 - now)
+      : 0;
+    const waitMs = Math.max(0, coreBridgeBlockedUntil - now, rollingWindowWait);
+    if (!waitMs) return;
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
 }
 
 function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
@@ -12060,12 +12074,11 @@ function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
 
   const run = async () => {
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const waitMs = Math.max(0, coreBridgeNextRequestAt - Date.now());
-      if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs));
+      await waitForCoreBridgeAllowance();
       const response = await fetchWithTimeoutRaw(url, options, timeoutMs);
-      coreBridgeNextRequestAt = Date.now() + 6500;
+      coreBridgeRequestTimes.push(Date.now());
       if (response.status !== 429 || attempt === 2) return response;
-      coreBridgeNextRequestAt = Date.now() + getRetryAfterMs(response);
+      coreBridgeBlockedUntil = Date.now() + getRetryAfterMs(response);
     }
     throw new Error("CoreBridge request retry failed.");
   };
