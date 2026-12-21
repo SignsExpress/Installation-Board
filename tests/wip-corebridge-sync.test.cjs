@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
+  COREBRIDGE_INVOICED_STATUS_IDS,
   findCoreBridgeInvoiceRecordDate,
   findCoreBridgeInvoicedDate,
   getCoreBridgeInvoicePreTaxTotal,
@@ -12,6 +13,10 @@ const {
   pickCoreBridgeOrderStatusResponse,
   pickCoreBridgeWipStatus
 } = require("../server/index.js");
+
+test("includes invoiced, past-due and closed CoreBridge statuses in the monthly total", () => {
+  assert.deepEqual(COREBRIDGE_INVOICED_STATUS_IDS, [25, 26, 27]);
+});
 
 test("recognises WIP statuses from nested CoreBridge custom fields", () => {
   const record = {

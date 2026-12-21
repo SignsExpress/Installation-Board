@@ -52,6 +52,7 @@ const COREBRIDGE_WIP_STATUS_BY_ID = new Map([
   [23, "Built"],
   [24, "Invoicing"]
 ]);
+const COREBRIDGE_INVOICED_STATUS_IDS = Object.freeze([25, 26, 27]);
 const coreBridgeLineItemCategoryCache = new Map();
 const SESSION_COOKIE_NAME = "installation_board_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
@@ -8841,37 +8842,9 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
     throw error;
   }
 
-  try {
-    const invoices = await fetchCoreBridgeInvoiceRecordsForMonth(config, monthStart, nextMonthStart);
-    const total = invoices.reduce((sum, record) => sum + getCoreBridgeInvoicePreTaxTotal(record), 0);
-    return {
-      month,
-      count: invoices.length,
-      total: Math.round(total * 100) / 100,
-      source: "invoices"
-    };
-  } catch (error) {
-    console.warn("CoreBridge invoice collection lookup failed; falling back to order statuses.", error.message || error);
-  }
-
-  try {
-    const invoicedOrders = await fetchCoreBridgeOrdersInvoicedDuringMonth(config, monthStart, nextMonthStart);
-    const total = invoicedOrders.reduce((sum, record) => sum + Number(normalizeCoreBridgeOrder(record, 0).jobTotalExVat || 0), 0);
-    const result = {
-      month,
-      count: invoicedOrders.length,
-      total: Math.round(total * 100) / 100,
-      source: "all-order-status-history"
-    };
-    console.log("CoreBridge monthly invoiced total calculated.", JSON.stringify(result));
-    return result;
-  } catch (error) {
-    console.warn("CoreBridge full order history lookup failed; falling back to current invoiced statuses.", error.message || error);
-  }
-
   const recordsById = new Map();
   const pageSize = 500;
-  for (const statusId of [25, 26]) {
+  for (const statusId of COREBRIDGE_INVOICED_STATUS_IDS) {
     for (let skip = 0; skip < 5000; skip += pageSize) {
       const url = buildCoreBridgeOrderUrl(config, {
         statusid: statusId,
@@ -8904,17 +8877,11 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
     return invoicedDate && invoicedDate >= monthStart && invoicedDate < nextMonthStart;
   });
   const total = invoiced.reduce((sum, record) => sum + Number(normalizeCoreBridgeOrder(record, 0).jobTotalExVat || 0), 0);
-  console.log("CoreBridge monthly invoiced total calculated.", {
-    month,
-    count: invoiced.length,
-    total: Math.round(total * 100) / 100,
-    source: "order-status-history"
-  });
   return {
     month,
     count: invoiced.length,
     total: Math.round(total * 100) / 100,
-    source: "order-status-history"
+    source: "invoiced-order-statuses"
   };
 }
 
@@ -17605,9 +17572,6 @@ async function startServer() {
     const server = app.listen(PORT, HOST, () => {
       console.log(`Installation board server running on http://${HOST}:${PORT}`);
       console.log(`Installation board data file: ${getDataFile()}`);
-      fetchCoreBridgeMonthlyInvoicedTotal()
-        .then((result) => console.log("CoreBridge startup invoice diagnostic.", result))
-        .catch((error) => console.warn("CoreBridge startup invoice diagnostic failed.", error.message || error));
       resolve(server);
     });
   });
@@ -17621,6 +17585,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  COREBRIDGE_INVOICED_STATUS_IDS,
   buildBoardRows,
   compactHistoricalInstallJob,
   createServer,
