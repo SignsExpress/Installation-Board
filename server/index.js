@@ -8722,33 +8722,34 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
 
   const recordsById = new Map();
   const pageSize = 500;
-  for (let skip = 0; skip < 5000; skip += pageSize) {
-    const url = buildCoreBridgeOrderUrl(config, {
-      take: pageSize,
-      skip,
-      sortBy: "id",
-      modifiedOnOrAfterDate: monthStart,
-      orderstatusloglevel: "full",
-      keydatelevel: "full"
-    });
-    const response = await fetchWithTimeout(url, {
-      headers: {
-        Authorization: `Bearer ${config.token}`,
-        "Ocp-Apim-Subscription-Key": config.subscriptionKey,
-        Accept: "application/json"
-      }
-    });
-    if (!response.ok) throw new Error(`CoreBridge monthly invoice lookup failed (${response.status})`);
-    const page = extractCoreBridgeRecords(await response.json());
-    page.forEach((record, index) => {
-      const id = normalizeCoreBridgeOrder(record, skip + index).id;
-      recordsById.set(String(id), record);
-    });
-    if (page.length < pageSize) break;
+  for (const statusId of [25, 26]) {
+    for (let skip = 0; skip < 5000; skip += pageSize) {
+      const url = buildCoreBridgeOrderUrl(config, {
+        statusid: statusId,
+        take: pageSize,
+        skip,
+        sortBy: "id"
+      });
+      const response = await fetchWithTimeout(url, {
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          "Ocp-Apim-Subscription-Key": config.subscriptionKey,
+          Accept: "application/json"
+        }
+      });
+      if (!response.ok) throw new Error(`CoreBridge invoiced status ${statusId} lookup failed (${response.status})`);
+      const page = extractCoreBridgeRecords(await response.json());
+      page.forEach((record, index) => {
+        const id = normalizeCoreBridgeOrder(record, skip + index).id;
+        recordsById.set(String(id), record);
+      });
+      if (page.length < pageSize) break;
+    }
   }
 
   const invoiced = [...recordsById.values()].filter((record) => {
-    const invoicedDate = findCoreBridgeInvoicedDate(record);
+    const flat = flattenRecord(record);
+    const invoicedDate = findCoreBridgeInvoicedDate(record) || pickFirst(flat, ["orderstatusstartdt", "statusstartdt"]);
     return invoicedDate && invoicedDate >= monthStart && invoicedDate < nextMonthStart;
   });
   const total = invoiced.reduce((sum, record) => sum + Number(normalizeCoreBridgeOrder(record, 0).jobTotalExVat || 0), 0);
