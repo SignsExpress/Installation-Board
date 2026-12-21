@@ -54,6 +54,8 @@ const COREBRIDGE_WIP_STATUS_BY_ID = new Map([
 ]);
 const COREBRIDGE_INVOICED_STATUS_IDS = Object.freeze([25, 26, 27]);
 const coreBridgeLineItemCategoryCache = new Map();
+const coreBridgeMonthlyInvoiceCache = new Map();
+const coreBridgeMonthlyInvoiceRequests = new Map();
 const SESSION_COOKIE_NAME = "installation_board_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 const sessions = new Map();
@@ -14506,7 +14508,23 @@ function createServer() {
   app.get("/api/wip-board/invoiced-month-total", async (request, response) => {
     if (!requireBoardAccess(request, response)) return;
     try {
-      response.json(await fetchCoreBridgeMonthlyInvoicedTotal(request.query.month));
+      const month = /^\d{4}-\d{2}$/.test(String(request.query.month || "")) ? String(request.query.month) : "current";
+      const cached = coreBridgeMonthlyInvoiceCache.get(month);
+      if (cached && cached.expiresAt > Date.now()) {
+        response.json(cached.value);
+        return;
+      }
+      let requestPromise = coreBridgeMonthlyInvoiceRequests.get(month);
+      if (!requestPromise) {
+        requestPromise = fetchCoreBridgeMonthlyInvoicedTotal(request.query.month)
+          .then((value) => {
+            coreBridgeMonthlyInvoiceCache.set(month, { value, expiresAt: Date.now() + 5 * 60 * 1000 });
+            return value;
+          })
+          .finally(() => coreBridgeMonthlyInvoiceRequests.delete(month));
+        coreBridgeMonthlyInvoiceRequests.set(month, requestPromise);
+      }
+      response.json(await requestPromise);
     } catch (error) {
       console.error("Could not load CoreBridge monthly invoiced total.", error.message || error);
       response.status(error.statusCode || 502).json({ error: error.message || "Could not load the monthly invoiced total." });
@@ -14539,6 +14557,7 @@ function createServer() {
       });
     });
     const targets = [...targetByOrder.values()].slice(0, 100);
+    const cacheOnly = request.body?.cacheOnly === true;
     const enrichments = {};
     const errors = [];
     const store = await readStore();
@@ -14563,9 +14582,24 @@ function createServer() {
             };
           }
 
+          const cachedMatch = coreBridgeRecentOrdersCache.orders.find((order) =>
+            getCoreBridgeReferenceFamilyKey(order.orderReference) === getCoreBridgeReferenceFamilyKey(orderNumber)
+          );
+          if (cachedMatch) {
+            enrichments[orderNumber] = {
+              ...(enrichments[orderNumber] || {}),
+              orderNumber: normalizeReference(cachedMatch.orderReference) || orderNumber,
+              company: enrichments[orderNumber]?.company || String(cachedMatch.customerName || "").replace(/\s+/g, " ").trim(),
+              description: enrichments[orderNumber]?.description || String(cachedMatch.description || "").replace(/\s+/g, " ").trim(),
+              salesperson: enrichments[orderNumber]?.salesperson || String(cachedMatch.salesperson || "").replace(/\s+/g, " ").trim(),
+              source: enrichments[orderNumber]?.source || "CoreBridge recent-order cache"
+            };
+          }
+
           if (enrichments[orderNumber]?.company && enrichments[orderNumber]?.description && enrichments[orderNumber]?.salesperson) {
             continue;
           }
+          if (cacheOnly) continue;
 
           const { order: match, lookupAttempts } = await fetchDesignBoardOrderByReference(orderNumber);
           if (match) {

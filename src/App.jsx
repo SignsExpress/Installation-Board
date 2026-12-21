@@ -7499,7 +7499,7 @@ async function enrichWipCardsFromCoreBridge(cards = [], options = {}) {
         const response = await fetch("/api/wip-board/enrich", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cards: [target] })
+          body: JSON.stringify({ cards: [target], cacheOnly: options.cacheOnly === true })
         });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) {
@@ -8225,7 +8225,6 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
         ? "CoreBridge took longer than 30 seconds to respond. The current board was left unchanged."
         : error.message || "Could not sync WIP from CoreBridge. The current board was left unchanged.";
       setUploadMessage(message);
-      window.alert(message);
     } finally {
       setCoreBridgeSyncing(false);
     }
