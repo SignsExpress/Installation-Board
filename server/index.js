@@ -8814,7 +8814,9 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
         statusid: statusId,
         take: pageSize,
         skip,
-        sortBy: "id"
+        sortBy: "id",
+        orderstatusloglevel: "full",
+        keydatelevel: "full"
       });
       const response = await fetchWithTimeout(url, {
         headers: {
@@ -8839,11 +8841,17 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
     return invoicedDate && invoicedDate >= monthStart && invoicedDate < nextMonthStart;
   });
   const total = invoiced.reduce((sum, record) => sum + Number(normalizeCoreBridgeOrder(record, 0).jobTotalExVat || 0), 0);
+  console.log("CoreBridge monthly invoiced total calculated.", {
+    month,
+    count: invoiced.length,
+    total: Math.round(total * 100) / 100,
+    source: "order-status-history"
+  });
   return {
     month,
     count: invoiced.length,
     total: Math.round(total * 100) / 100,
-    source: "order-statuses"
+    source: "order-status-history"
   };
 }
 

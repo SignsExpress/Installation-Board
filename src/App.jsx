@@ -8545,11 +8545,6 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
         <MainNavBar currentUser={currentUser} active="wip" onLogout={onLogout} notifications={notifications} />
         <section className="panel wip-panel">
           <div className="wip-toolbar">
-            <div>
-              <span className="panel-kicker">Production planning</span>
-              <h1>WIP</h1>
-              <p>Sync the latest production jobs from CoreBridge, then drag them into the right day or status.</p>
-            </div>
             <div className="wip-actions">
               <button type="button" className="primary-button" onClick={handleCoreBridgeSync} disabled={coreBridgeSyncing}>
                 {coreBridgeSyncing ? "Syncing CoreBridge..." : "Sync from CoreBridge"}
