@@ -19944,6 +19944,11 @@ button {
   flex-wrap: wrap;
 }
 
+.wip-actions {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
 .wip-upload-button,
 .wip-tabs button {
   border: 1px solid #cad7e6;

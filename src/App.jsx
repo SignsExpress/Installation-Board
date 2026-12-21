@@ -7930,7 +7930,7 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
         setRemovedOrderNumbers(sharedRemovedOrderNumbers);
         if (sharedCards.length) {
           setCards(sharedCards);
-          setUploadMessage("Shared WIP board loaded.");
+          setUploadMessage("");
         } else if (localCards.length) {
           const localMemory = Object.keys(sharedMemory).length ? sharedMemory : buildWipPlacementMemory(localCards, loadStoredWipPlacementMemory());
           const localDetailMemory = buildWipDetailMemory(localCards, Object.keys(sharedDetailMemory.orders || {}).length || Object.keys(sharedDetailMemory.companies || {}).length ? sharedDetailMemory : loadStoredWipDetailMemory());
