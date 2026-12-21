@@ -8782,6 +8782,48 @@ async function fetchCoreBridgeInvoiceRecordsForMonth(config, monthStart, nextMon
   });
 }
 
+async function fetchCoreBridgeOrdersInvoicedDuringMonth(config, monthStart, nextMonthStart) {
+  const recordsById = new Map();
+  const pageSize = 500;
+  for (let skip = 0; skip < 5000; skip += pageSize) {
+    const url = buildCoreBridgeOrderUrl(config, {
+      take: pageSize,
+      skip,
+      sortBy: "-modifiedDT",
+      orderstatusloglevel: "full",
+      keydatelevel: "full"
+    });
+    const response = await fetchWithTimeout(url, {
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        "Ocp-Apim-Subscription-Key": config.subscriptionKey,
+        Accept: "application/json"
+      }
+    });
+    if (!response.ok) throw new Error(`CoreBridge order history lookup failed (${response.status})`);
+    const page = extractCoreBridgeRecords(await response.json());
+    page.forEach((record, index) => {
+      const id = normalizeCoreBridgeOrder(record, skip + index).id;
+      recordsById.set(String(id), record);
+    });
+    if (page.length < pageSize) break;
+
+    const pageModifiedDates = page
+      .map((record) => {
+        const flat = flattenRecord(record);
+        const parsed = Date.parse(String(pickFirst(flat, ["modifieddt", "modifieddate", "updateddt", "updateddate"]) || ""));
+        return Number.isFinite(parsed) ? new Date(parsed).toISOString() : "";
+      })
+      .filter(Boolean);
+    if (pageModifiedDates.length === page.length && pageModifiedDates.every((date) => date < monthStart)) break;
+  }
+
+  return [...recordsById.values()].filter((record) => {
+    const invoicedDate = findCoreBridgeInvoicedDate(record);
+    return invoicedDate && invoicedDate >= monthStart && invoicedDate < nextMonthStart;
+  });
+}
+
 async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
   const month = /^\d{4}-\d{2}$/.test(String(monthValue || ""))
     ? String(monthValue)
@@ -8810,6 +8852,21 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
     };
   } catch (error) {
     console.warn("CoreBridge invoice collection lookup failed; falling back to order statuses.", error.message || error);
+  }
+
+  try {
+    const invoicedOrders = await fetchCoreBridgeOrdersInvoicedDuringMonth(config, monthStart, nextMonthStart);
+    const total = invoicedOrders.reduce((sum, record) => sum + Number(normalizeCoreBridgeOrder(record, 0).jobTotalExVat || 0), 0);
+    const result = {
+      month,
+      count: invoicedOrders.length,
+      total: Math.round(total * 100) / 100,
+      source: "all-order-status-history"
+    };
+    console.log("CoreBridge monthly invoiced total calculated.", JSON.stringify(result));
+    return result;
+  } catch (error) {
+    console.warn("CoreBridge full order history lookup failed; falling back to current invoiced statuses.", error.message || error);
   }
 
   const recordsById = new Map();
