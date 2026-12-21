@@ -7489,11 +7489,62 @@ async function enrichWipCardsFromCoreBridge(cards = [], options = {}) {
     entries: [...entries]
   });
 
+  if (options.cacheOnly && targets.length) {
+    try {
+      const response = await fetch("/api/wip-board/enrich", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cards: targets, cacheOnly: true })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || payload.detail || "Cached lookup failed.");
+      const enrichments = payload.enrichments && typeof payload.enrichments === "object" ? payload.enrichments : {};
+      const changedOrders = new Set();
+      nextCards = nextCards.map((card) => {
+        const orderNumber = normalizeWipOrderReference(card.orderNumber);
+        const enrichment = enrichments[orderNumber];
+        if (!enrichment) return card;
+        const merged = mergeWipCardEnrichment(card, enrichment);
+        if (merged.changed) changedOrders.add(orderNumber);
+        return merged.card;
+      });
+      completed = targets.length;
+      enrichedCount = changedOrders.size;
+      failedCount = Math.max(0, targets.length - enrichedCount);
+      onProgress?.({
+        phase: "complete",
+        total,
+        completed,
+        enrichedCount,
+        failedCount,
+        entries: entries.map((entry) => ({
+          ...entry,
+          status: changedOrders.has(entry.orderNumber) ? "found" : "unchanged",
+          detail: changedOrders.has(entry.orderNumber) ? "Filled from saved/recent data" : "No cached detail available"
+        }))
+      });
+      return { cards: nextCards, enrichedCount, failedCount };
+    } catch (error) {
+      onProgress?.({
+        phase: "complete",
+        total,
+        completed: total,
+        enrichedCount: 0,
+        failedCount: total,
+        entries: entries.map((entry) => ({ ...entry, status: "error", detail: error.message || "Cached lookup failed" }))
+      });
+      return { cards: nextCards, enrichedCount: 0, failedCount: total };
+    }
+  }
+
   async function enrichNextTarget() {
     while (cursor < targets.length) {
       const target = targets[cursor];
       cursor += 1;
-      reportProgress(target.orderNumber, { status: "fetching", detail: "Checking saved data + CoreBridge" });
+      reportProgress(target.orderNumber, {
+        status: "fetching",
+        detail: options.cacheOnly ? "Checking saved and recently synced data" : "Checking saved data + CoreBridge"
+      });
 
       try {
         const response = await fetch("/api/wip-board/enrich", {
@@ -8124,7 +8175,7 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
       const currentMemory = buildWipPlacementMemory(rememberedCards, placementMemoryRef.current || placementMemory);
       const rememberedDetailMemory = buildWipDetailMemory(rememberedCards, detailMemoryRef.current || detailMemory);
       const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 180000);
+      const timeoutId = window.setTimeout(() => controller.abort(), 60000);
       let response;
       try {
         response = await fetch("/api/wip-board/corebridge", { signal: controller.signal });
@@ -8174,6 +8225,7 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
           }))
         });
         const enrichmentResult = await enrichWipCardsFromCoreBridge(syncedCards, {
+          cacheOnly: true,
           onProgress: (progress) => setImportProgress(progress)
         });
         syncedCards = enrichmentResult.cards;
@@ -8222,7 +8274,7 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
     } catch (error) {
       console.error(error);
       const message = error?.name === "AbortError"
-        ? "CoreBridge took longer than three minutes to respond. The current board was left unchanged."
+        ? "CoreBridge took longer than one minute to respond. The current board was left unchanged."
         : error.message || "Could not sync WIP from CoreBridge. The current board was left unchanged.";
       setUploadMessage(message);
     } finally {
