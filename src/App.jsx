@@ -8124,7 +8124,7 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
       const currentMemory = buildWipPlacementMemory(rememberedCards, placementMemoryRef.current || placementMemory);
       const rememberedDetailMemory = buildWipDetailMemory(rememberedCards, detailMemoryRef.current || detailMemory);
       const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 30000);
+      const timeoutId = window.setTimeout(() => controller.abort(), 180000);
       let response;
       try {
         response = await fetch("/api/wip-board/corebridge", { signal: controller.signal });
@@ -8222,7 +8222,7 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
     } catch (error) {
       console.error(error);
       const message = error?.name === "AbortError"
-        ? "CoreBridge took longer than 30 seconds to respond. The current board was left unchanged."
+        ? "CoreBridge took longer than three minutes to respond. The current board was left unchanged."
         : error.message || "Could not sync WIP from CoreBridge. The current board was left unchanged.";
       setUploadMessage(message);
     } finally {

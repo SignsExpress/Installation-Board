@@ -64,6 +64,8 @@ const PUSH_VAPID_SUBJECT = String(process.env.PUSH_VAPID_SUBJECT || "mailto:port
 const PUSH_VAPID_PUBLIC_KEY_ENV = String(process.env.PUSH_VAPID_PUBLIC_KEY || "").trim();
 const PUSH_VAPID_PRIVATE_KEY_ENV = String(process.env.PUSH_VAPID_PRIVATE_KEY || "").trim();
 let cachedPushKeys = null;
+let coreBridgeFetchQueue = Promise.resolve();
+let coreBridgeNextRequestAt = 0;
 const CREDIT_APPLICATION_TO = "accounts.preston@signs-express.co.uk";
 const CREDIT_APPLICATION_CC = [
   "matt.rutlidge@signs-express.co.uk",
@@ -8903,6 +8905,36 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
   };
 }
 
+async function logClosedInvoiceDateShape() {
+  const config = getCoreBridgeConfig();
+  if (!config.token || !config.subscriptionKey) return;
+  const response = await fetchWithTimeout(buildCoreBridgeOrderUrl(config, {
+    statusid: 27,
+    take: 1,
+    skip: 0,
+    sortBy: "-modifiedDT",
+    orderstatusloglevel: "full",
+    keydatelevel: "full"
+  }), {
+    headers: {
+      Authorization: `Bearer ${config.token}`,
+      "Ocp-Apim-Subscription-Key": config.subscriptionKey,
+      Accept: "application/json"
+    }
+  });
+  if (!response.ok) {
+    console.warn("Closed invoice date diagnostic failed.", response.status);
+    return;
+  }
+  const record = extractCoreBridgeRecords(await response.json())[0];
+  if (!record) return;
+  const flat = flattenRecord(record);
+  const fields = Object.fromEntries(Object.entries(flat).filter(([key, value]) =>
+    /(invoice|status|date|dt|keydate)/i.test(key) && (typeof value === "string" || typeof value === "number")
+  ));
+  console.log("Closed invoice date diagnostic.", JSON.stringify(fields));
+}
+
 async function fetchCoreBridgeWipOrders() {
   const config = getCoreBridgeConfig();
   if (!config.token || !config.subscriptionKey) {
@@ -8983,7 +9015,10 @@ async function fetchCoreBridgeWipOrders() {
     }
   }
 
-  const error = new Error(`CoreBridge WIP sync failed. Tried: ${attempts.join(" | ") || "no endpoints"}`);
+  const rateLimited = attempts.some((attempt) => /\b429\b/.test(attempt));
+  const error = new Error(rateLimited
+    ? "CoreBridge is busy and has asked the portal to slow down. Please wait a moment and try the sync again."
+    : `CoreBridge WIP sync failed. Tried: ${attempts.join(" | ") || "no endpoints"}`);
   error.statusCode = 502;
   throw error;
 }
@@ -12020,11 +12055,48 @@ function createFetchTimeoutSignal(timeoutMs = 12000) {
   return controller.signal;
 }
 
-function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+function fetchWithTimeoutRaw(url, options = {}, timeoutMs = 12000) {
   return fetch(url, {
     ...options,
     signal: options.signal || createFetchTimeoutSignal(timeoutMs)
   });
+}
+
+function isCoreBridgeApiUrl(url) {
+  try {
+    return new URL(String(url || "")).hostname.toLowerCase().includes("corebridge");
+  } catch {
+    return false;
+  }
+}
+
+function getRetryAfterMs(response) {
+  const value = String(response?.headers?.get?.("retry-after") || "").trim();
+  if (!value) return 6500;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(6500, seconds * 1000);
+  const retryDate = Date.parse(value);
+  return Number.isFinite(retryDate) ? Math.max(6500, retryDate - Date.now()) : 6500;
+}
+
+function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+  if (!isCoreBridgeApiUrl(url)) return fetchWithTimeoutRaw(url, options, timeoutMs);
+
+  const run = async () => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const waitMs = Math.max(0, coreBridgeNextRequestAt - Date.now());
+      if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs));
+      const response = await fetchWithTimeoutRaw(url, options, timeoutMs);
+      coreBridgeNextRequestAt = Date.now() + 6500;
+      if (response.status !== 429 || attempt === 2) return response;
+      coreBridgeNextRequestAt = Date.now() + getRetryAfterMs(response);
+    }
+    throw new Error("CoreBridge request retry failed.");
+  };
+
+  const request = coreBridgeFetchQueue.then(run, run);
+  coreBridgeFetchQueue = request.then(() => undefined, () => undefined);
+  return request;
 }
 
 async function backfillInstallationJobValues(store, options = {}) {
@@ -17622,6 +17694,7 @@ async function startServer() {
     const server = app.listen(PORT, HOST, () => {
       console.log(`Installation board server running on http://${HOST}:${PORT}`);
       console.log(`Installation board data file: ${getDataFile()}`);
+      logClosedInvoiceDateShape().catch((error) => console.warn("Closed invoice date diagnostic failed.", error.message || error));
       resolve(server);
     });
   });
