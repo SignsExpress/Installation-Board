@@ -8715,10 +8715,10 @@ function findCoreBridgeInvoicedDate(record) {
     }
     const flatObject = Object.fromEntries(Object.entries(value).map(([key, item]) => [String(key).toLowerCase(), item]));
     const statusId = Number(flatObject.orderstatusid ?? flatObject.statusid);
-    const statusName = String(flatObject.name ?? flatObject.statusname ?? flatObject.displayname ?? "");
+    const statusName = String(flatObject.name ?? flatObject.statusname ?? flatObject.displayname ?? flatObject.keydatetype ?? "");
     const isInvoiceEvent = statusId === 25 || /invoiced/.test(statusName.toLowerCase()) || /invoic/.test(path.toLowerCase());
     if (isInvoiceEvent) {
-      ["invoiceddt", "invoiceddate", "invoicedatetime", "orderstatusstartdt", "startdt", "modifieddt", "datetime", "date", "value"]
+      ["invoiceddt", "invoiceddate", "invoicedatetime", "keydt", "orderstatusstartdt", "startdt", "modifieddt", "datetime", "date", "value"]
         .forEach((key) => {
           const parsed = Date.parse(String(flatObject[key] || ""));
           if (Number.isFinite(parsed)) candidates.push(new Date(parsed).toISOString());
@@ -8903,36 +8903,6 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
     total: Math.round(total * 100) / 100,
     source: "invoiced-order-statuses"
   };
-}
-
-async function logClosedInvoiceDateShape() {
-  const config = getCoreBridgeConfig();
-  if (!config.token || !config.subscriptionKey) return;
-  const response = await fetchWithTimeout(buildCoreBridgeOrderUrl(config, {
-    statusid: 27,
-    take: 1,
-    skip: 0,
-    sortBy: "-modifiedDT",
-    orderstatusloglevel: "full",
-    keydatelevel: "full"
-  }), {
-    headers: {
-      Authorization: `Bearer ${config.token}`,
-      "Ocp-Apim-Subscription-Key": config.subscriptionKey,
-      Accept: "application/json"
-    }
-  });
-  if (!response.ok) {
-    console.warn("Closed invoice date diagnostic failed.", response.status);
-    return;
-  }
-  const record = extractCoreBridgeRecords(await response.json())[0];
-  if (!record) return;
-  const flat = flattenRecord(record);
-  const fields = Object.fromEntries(Object.entries(flat).filter(([key, value]) =>
-    /(invoice|status|date|dt|keydate)/i.test(key) && (typeof value === "string" || typeof value === "number")
-  ));
-  console.log("Closed invoice date diagnostic.", JSON.stringify(fields));
 }
 
 async function fetchCoreBridgeWipOrders() {
@@ -12904,6 +12874,25 @@ function ensureSocialPostQueueWorker() {
       console.error("Could not process queued social posts.", error);
     });
   }, 2000);
+}
+
+function warmCoreBridgeMonthlyInvoiceCache() {
+  const month = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit" })
+    .format(new Date())
+    .slice(0, 7);
+  if (coreBridgeMonthlyInvoiceRequests.has(month)) return;
+  const requestPromise = fetchCoreBridgeMonthlyInvoicedTotal(month)
+    .then((value) => {
+      coreBridgeMonthlyInvoiceCache.set(month, { value, expiresAt: Date.now() + 5 * 60 * 1000 });
+      console.log("CoreBridge monthly invoice cache warmed.", JSON.stringify(value));
+      return value;
+    })
+    .catch((error) => {
+      console.warn("CoreBridge monthly invoice cache warm failed.", error.message || error);
+      return null;
+    })
+    .finally(() => coreBridgeMonthlyInvoiceRequests.delete(month));
+  coreBridgeMonthlyInvoiceRequests.set(month, requestPromise);
 }
 
 function cleanSocialPostSpec(value = "") {
@@ -17694,7 +17683,7 @@ async function startServer() {
     const server = app.listen(PORT, HOST, () => {
       console.log(`Installation board server running on http://${HOST}:${PORT}`);
       console.log(`Installation board data file: ${getDataFile()}`);
-      logClosedInvoiceDateShape().catch((error) => console.warn("Closed invoice date diagnostic failed.", error.message || error));
+      warmCoreBridgeMonthlyInvoiceCache();
       resolve(server);
     });
   });

@@ -103,6 +103,20 @@ test("finds the direct invoiced key date on a closed CoreBridge order", () => {
   );
 });
 
+test("finds the invoiced date in CoreBridge's actual key-date array shape", () => {
+  assert.equal(
+    findCoreBridgeInvoicedDate({
+      OrderStatusID: 27,
+      Dates: [
+        { KeyDateType: "Built", KeyDT: "2026-12-02T11:20:46.5Z" },
+        { KeyDateType: "Invoiced", KeyDT: "2026-12-02T11:20:46.51Z" },
+        { KeyDateType: "Closed", KeyDT: "2026-12-21T09:17:58.95Z" }
+      ]
+    }),
+    "2026-12-02T11:20:46.510Z"
+  );
+});
+
 test("reads invoice date and pre-tax value from CoreBridge invoice records", () => {
   const invoice = {
     ID: 91,
