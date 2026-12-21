@@ -67,6 +67,8 @@ let cachedPushKeys = null;
 let coreBridgeFetchQueue = Promise.resolve();
 let coreBridgeRequestTimes = [];
 let coreBridgeBlockedUntil = 0;
+let coreBridgeWipSnapshotCache = null;
+let coreBridgeWipRefreshPromise = null;
 const CREDIT_APPLICATION_TO = "accounts.preston@signs-express.co.uk";
 const CREDIT_APPLICATION_CC = [
   "matt.rutlidge@signs-express.co.uk",
@@ -8962,6 +8964,76 @@ async function fetchCoreBridgeWipOrders() {
   }
 }
 
+function getCoreBridgeWipSnapshotFile() {
+  return path.join(path.dirname(getDataFile()), "corebridge-wip-snapshot.json");
+}
+
+function sanitizeCoreBridgeWipSnapshot(value = {}) {
+  return {
+    rows: Array.isArray(value.rows) ? value.rows.map((row) => ({
+      orderNumber: String(row?.orderNumber || "").trim(),
+      orderStatus: String(row?.orderStatus || "").trim(),
+      company: String(row?.company || "").trim(),
+      description: String(row?.description || "").trim(),
+      salesperson: String(row?.salesperson || "").trim(),
+      productionLocation: String(row?.productionLocation || "").trim(),
+      preTaxTotal: Number(row?.preTaxTotal || 0)
+    })).filter((row) => /^(ORD|ORDS)-/i.test(row.orderNumber)) : [],
+    syncedAt: String(value.syncedAt || "").trim()
+  };
+}
+
+async function readCoreBridgeWipSnapshot() {
+  if (coreBridgeWipSnapshotCache) return coreBridgeWipSnapshotCache;
+  try {
+    coreBridgeWipSnapshotCache = sanitizeCoreBridgeWipSnapshot(
+      JSON.parse(await fsp.readFile(getCoreBridgeWipSnapshotFile(), "utf8"))
+    );
+  } catch {
+    coreBridgeWipSnapshotCache = { rows: [], syncedAt: "" };
+  }
+  return coreBridgeWipSnapshotCache;
+}
+
+async function writeCoreBridgeWipSnapshot(snapshot) {
+  const file = getCoreBridgeWipSnapshotFile();
+  const temporaryFile = `${file}.${process.pid}.tmp`;
+  const sanitized = sanitizeCoreBridgeWipSnapshot(snapshot);
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  await fsp.writeFile(temporaryFile, `${JSON.stringify(sanitized, null, 2)}\n`, "utf8");
+  await fsp.rename(temporaryFile, file);
+  coreBridgeWipSnapshotCache = sanitized;
+  return sanitized;
+}
+
+function refreshCoreBridgeWipSnapshot() {
+  if (coreBridgeWipRefreshPromise) return coreBridgeWipRefreshPromise;
+  coreBridgeWipRefreshPromise = fetchCoreBridgeWipOrders()
+    .then((result) => writeCoreBridgeWipSnapshot({ rows: result.rows, syncedAt: new Date().toISOString() }))
+    .catch((error) => {
+      console.error("Could not refresh cached CoreBridge WIP snapshot.", error.message || error);
+      return null;
+    })
+    .finally(() => {
+      coreBridgeWipRefreshPromise = null;
+    });
+  return coreBridgeWipRefreshPromise;
+}
+
+function buildCoreBridgeWipRowsFromBoard(board = {}) {
+  return sanitizeWipBoardState(board).cards
+    .filter((card) => card.lane !== "completed")
+    .map((card) => ({
+      orderNumber: card.orderNumber,
+      orderStatus: card.tab === "pre-wip" ? "Pre-WIP" : "WIP",
+      company: card.company,
+      description: card.description,
+      salesperson: card.salesperson,
+      productionLocation: card.productionLocation,
+      preTaxTotal: Number(card.preTaxTotal || 0)
+    }));
+}
+
 function getCoreBridgeReferenceVariants(reference = "") {
   const trimmed = String(reference || "").trim();
   return trimmed ? [trimmed] : [];
@@ -14527,17 +14599,24 @@ function createServer() {
   app.get("/api/wip-board/corebridge", async (request, response) => {
     if (!requireBoardAccess(request, response)) return;
     try {
-      const result = await fetchCoreBridgeWipOrders();
+      const snapshot = await readCoreBridgeWipSnapshot();
+      let rows = snapshot.rows;
+      if (!rows.length) {
+        const store = await readStore();
+        rows = buildCoreBridgeWipRowsFromBoard(store.wipBoard);
+      }
+      refreshCoreBridgeWipSnapshot();
       response.json({
-        rows: result.rows,
-        count: result.rows.length,
-        inspectedCount: result.inspectedCount,
-        recognizedStatusCount: result.recognizedStatusCount,
-        statusCheckedCount: result.statusCheckedCount,
-        statusLookupTimedOut: result.statusLookupTimedOut,
-        strategy: result.strategy,
-        statusIds: result.statusIds || {},
-        syncedAt: new Date().toISOString()
+        rows,
+        count: rows.length,
+        inspectedCount: rows.length,
+        recognizedStatusCount: rows.length,
+        statusCheckedCount: COREBRIDGE_WIP_STATUS_BY_ID.size,
+        statusLookupTimedOut: false,
+        strategy: "cached-status-filter",
+        statusIds: Object.fromEntries(COREBRIDGE_WIP_STATUS_BY_ID),
+        syncedAt: snapshot.syncedAt || new Date().toISOString(),
+        refreshing: true
       });
     } catch (error) {
       console.error("Could not sync WIP from CoreBridge.", error.message || error);
@@ -17665,6 +17744,10 @@ async function startServer() {
       console.log(`Installation board server running on http://${HOST}:${PORT}`);
       console.log(`Installation board data file: ${getDataFile()}`);
       warmCoreBridgeMonthlyInvoiceCache();
+      const wipRefreshTimer = setTimeout(() => refreshCoreBridgeWipSnapshot(), 30000);
+      if (typeof wipRefreshTimer.unref === "function") wipRefreshTimer.unref();
+      const wipRefreshInterval = setInterval(() => refreshCoreBridgeWipSnapshot(), 5 * 60 * 1000);
+      if (typeof wipRefreshInterval.unref === "function") wipRefreshInterval.unref();
       resolve(server);
     });
   });
