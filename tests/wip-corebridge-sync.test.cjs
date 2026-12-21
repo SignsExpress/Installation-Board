@@ -2,7 +2,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
+  findCoreBridgeInvoiceRecordDate,
   findCoreBridgeInvoicedDate,
+  getCoreBridgeInvoicePreTaxTotal,
   getCoreBridgeWipStatusFromId,
   isCoreBridgeWipStatus,
   normalizeCoreBridgeWipOrder,
@@ -74,4 +76,15 @@ test("finds an invoiced date in CoreBridge status history", () => {
     }),
     "2026-12-12T14:30:00.000Z"
   );
+});
+
+test("reads invoice date and pre-tax value from CoreBridge invoice records", () => {
+  const invoice = {
+    ID: 91,
+    InvoiceDate: "2026-12-14T10:15:00Z",
+    PricePreTax: 1234.56,
+    PriceTotal: 1481.47
+  };
+  assert.equal(findCoreBridgeInvoiceRecordDate(invoice), "2026-12-14T10:15:00.000Z");
+  assert.equal(getCoreBridgeInvoicePreTaxTotal(invoice), 1234.56);
 });

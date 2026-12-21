@@ -8703,6 +8703,79 @@ function findCoreBridgeInvoicedDate(record) {
   return candidates.sort()[0] || "";
 }
 
+function findCoreBridgeInvoiceRecordDate(record) {
+  const flat = flattenRecord(record);
+  const value = pickFirst(flat, [
+    "invoiceddt",
+    "invoiceddate",
+    "invoicedatetime",
+    "invoicedt",
+    "invoicedate",
+    "invoice.datetime",
+    "invoice.date",
+    "transactiondt",
+    "transactiondate",
+    "createddt",
+    "createddate"
+  ]);
+  const parsed = Date.parse(String(value || ""));
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : "";
+}
+
+function getCoreBridgeInvoicePreTaxTotal(record) {
+  const flat = flattenRecord(record);
+  return Number(pickFirst(flat, [
+    "pricepretax",
+    "pretax",
+    "pretaxtotal",
+    "taxexclusive",
+    "nettotal",
+    "subtotalafterdiscount",
+    "subtotallessdiscount",
+    "subtotal"
+  ]) || 0);
+}
+
+function isVoidedCoreBridgeInvoice(record) {
+  const flat = flattenRecord(record);
+  return Boolean(
+    pickFirst(flat, ["voideddt", "voideddate", "cancelleddt", "canceleddt"]) ||
+    /void|cancel/i.test(String(pickFirst(flat, ["status", "status.name", "invoicestatus", "invoicestatus.name"]) || ""))
+  );
+}
+
+async function fetchCoreBridgeInvoiceRecordsForMonth(config, monthStart, nextMonthStart) {
+  const recordsById = new Map();
+  const pageSize = 500;
+  for (let skip = 0; skip < 10000; skip += pageSize) {
+    const url = buildCoreBridgeInvoiceUrl(config, {
+      take: pageSize,
+      skip,
+      sortBy: "-id"
+    });
+    const response = await fetchWithTimeout(url, {
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        "Ocp-Apim-Subscription-Key": config.subscriptionKey,
+        Accept: "application/json"
+      }
+    });
+    if (!response.ok) throw new Error(`CoreBridge invoice lookup failed (${response.status})`);
+    const page = extractCoreBridgeRecords(await response.json());
+    page.forEach((record, index) => {
+      const flat = flattenRecord(record);
+      const id = pickFirst(flat, ["id", "invoiceid", "formattednumber", "invoicenumber"]) || `${skip + index}`;
+      recordsById.set(String(id), record);
+    });
+    if (page.length < pageSize) break;
+  }
+
+  return [...recordsById.values()].filter((record) => {
+    const invoiceDate = findCoreBridgeInvoiceRecordDate(record);
+    return !isVoidedCoreBridgeInvoice(record) && invoiceDate >= monthStart && invoiceDate < nextMonthStart;
+  });
+}
+
 async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
   const month = /^\d{4}-\d{2}$/.test(String(monthValue || ""))
     ? String(monthValue)
@@ -8718,6 +8791,19 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
     const error = new Error("CoreBridge is not configured yet.");
     error.statusCode = 503;
     throw error;
+  }
+
+  try {
+    const invoices = await fetchCoreBridgeInvoiceRecordsForMonth(config, monthStart, nextMonthStart);
+    const total = invoices.reduce((sum, record) => sum + getCoreBridgeInvoicePreTaxTotal(record), 0);
+    return {
+      month,
+      count: invoices.length,
+      total: Math.round(total * 100) / 100,
+      source: "invoices"
+    };
+  } catch (error) {
+    console.warn("CoreBridge invoice collection lookup failed; falling back to order statuses.", error.message || error);
   }
 
   const recordsById = new Map();
@@ -8756,7 +8842,8 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
   return {
     month,
     count: invoiced.length,
-    total: Math.round(total * 100) / 100
+    total: Math.round(total * 100) / 100,
+    source: "order-statuses"
   };
 }
 
@@ -17461,7 +17548,9 @@ module.exports = {
   buildBoardRows,
   compactHistoricalInstallJob,
   createServer,
+  findCoreBridgeInvoiceRecordDate,
   findCoreBridgeInvoicedDate,
+  getCoreBridgeInvoicePreTaxTotal,
   getHistoricalInstallCutoffIso,
   getCoreBridgeWipStatusFromId,
   getUkBankHolidays,
