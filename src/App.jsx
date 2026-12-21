@@ -7929,7 +7929,11 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
         setCompletionReviewCards(sharedReviewCards);
         setRemovedOrderNumbers(sharedRemovedOrderNumbers);
         if (sharedCards.length) {
-          setCards(sharedCards);
+          const repairResult = sharedCards.some(needsWipCoreBridgeEnrichment)
+            ? await enrichWipCardsFromCoreBridge(sharedCards)
+            : { cards: sharedCards };
+          if (!active) return;
+          setCards(repairResult.cards);
           setUploadMessage("");
         } else if (localCards.length) {
           const localMemory = Object.keys(sharedMemory).length ? sharedMemory : buildWipPlacementMemory(localCards, loadStoredWipPlacementMemory());

@@ -8686,6 +8686,22 @@ async function fetchCoreBridgeOrdersByStatus(config, statusId, statusName) {
 }
 
 function findCoreBridgeInvoicedDate(record) {
+  const flatRecord = flattenRecord(record);
+  const directInvoiceDate = pickFirst(flatRecord, [
+    "invoiceddt",
+    "invoiceddate",
+    "invoicedatetime",
+    "keydates.invoiceddt",
+    "keydates.invoiceddate",
+    "keydate.invoiceddt",
+    "keydate.invoiceddate"
+  ]) || pickMatchingValue(flatRecord, (key, value) => {
+    const normalizedKey = String(key || "").toLowerCase();
+    return normalizedKey.includes("invoic") && /(date|dt|time)/.test(normalizedKey) && Number.isFinite(Date.parse(String(value || "")));
+  });
+  const parsedDirectInvoiceDate = Date.parse(String(directInvoiceDate || ""));
+  if (Number.isFinite(parsedDirectInvoiceDate)) return new Date(parsedDirectInvoiceDate).toISOString();
+
   const candidates = [];
   const visit = (value, path = "") => {
     if (!value || typeof value !== "object") return;
@@ -8883,40 +8899,6 @@ async function fetchCoreBridgeMonthlyInvoicedTotal(monthValue = "") {
     total: Math.round(total * 100) / 100,
     source: "invoiced-order-statuses"
   };
-}
-
-async function logCoreBridgeInvoiceStatusDiagnostic() {
-  const config = getCoreBridgeConfig();
-  if (!config.token || !config.subscriptionKey) return;
-  const statuses = await Promise.all(Array.from({ length: 10 }, (_value, index) => 27 + index).map(async (statusId) => {
-    try {
-      const response = await fetchWithTimeout(buildCoreBridgeOrderUrl(config, {
-        statusid: statusId,
-        take: 3,
-        skip: 0,
-        sortBy: "-modifiedDT"
-      }), {
-        headers: {
-          Authorization: `Bearer ${config.token}`,
-          "Ocp-Apim-Subscription-Key": config.subscriptionKey,
-          Accept: "application/json"
-        }
-      });
-      if (!response.ok) return { statusId, http: response.status };
-      const records = extractCoreBridgeRecords(await response.json());
-      return {
-        statusId,
-        count: records.length,
-        samples: records.map((record, recordIndex) => {
-          const normalized = normalizeCoreBridgeOrder(record, recordIndex);
-          return { reference: normalized.orderReference, status: normalized.status };
-        })
-      };
-    } catch (error) {
-      return { statusId, error: error.message || "failed" };
-    }
-  }));
-  console.log("CoreBridge invoice status diagnostic.", JSON.stringify(statuses));
 }
 
 async function fetchCoreBridgeWipOrders() {
@@ -17606,7 +17588,6 @@ async function startServer() {
     const server = app.listen(PORT, HOST, () => {
       console.log(`Installation board server running on http://${HOST}:${PORT}`);
       console.log(`Installation board data file: ${getDataFile()}`);
-      logCoreBridgeInvoiceStatusDiagnostic().catch((error) => console.warn("CoreBridge invoice status diagnostic failed.", error.message || error));
       resolve(server);
     });
   });
