@@ -20394,6 +20394,46 @@ button {
   padding: 7px 12px;
 }
 
+.wip-invoice-overview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  border: 1px solid #b9d8cf;
+  border-radius: 10px;
+  background: #f0faf7;
+  padding: 7px 9px;
+}
+
+.wip-invoice-overview > span {
+  display: grid;
+  gap: 2px;
+  min-width: 170px;
+  padding: 4px 10px;
+  border-right: 1px solid #cfe4dd;
+}
+
+.wip-invoice-overview small {
+  color: #5b716a;
+  font-size: 0.64rem;
+  font-weight: 850;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.wip-invoice-overview strong {
+  color: #123f34;
+  font-size: 0.9rem;
+}
+
+.wip-invoice-overview .primary-button,
+.wip-invoice-overview .ghost-button {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 0.74rem;
+}
+
 .wip-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -20784,6 +20824,13 @@ button {
 @media (max-width: 700px) {
   .wip-toolbar {
     flex-direction: column;
+  }
+
+  .wip-invoice-overview > span {
+    width: 100%;
+    border-right: 0;
+    border-bottom: 1px solid #cfe4dd;
+    padding: 6px 4px 8px;
   }
 
   .wip-special-lanes,

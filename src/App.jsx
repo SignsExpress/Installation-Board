@@ -7949,6 +7949,10 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
   }, []);
 
   useEffect(() => {
+    refreshInvoicedMonthTotal();
+  }, []);
+
+  useEffect(() => {
     previousWipCardsRef.current = previousWipCards;
     completionReviewCardsRef.current = completionReviewCards;
     placementMemoryRef.current = placementMemory;
@@ -8261,6 +8265,20 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
     setInvoicingHighlightedIds((current) => current.includes(cardId) ? current.filter((id) => id !== cardId) : [...current, cardId]);
   }
 
+  async function refreshInvoicedMonthTotal() {
+    setInvoicedMonthError("");
+    try {
+      const month = getLocalTodayIso().slice(0, 7);
+      const response = await fetch(`/api/wip-board/invoiced-month-total?month=${encodeURIComponent(month)}`);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || "Could not load this month's invoiced total.");
+      setInvoicedMonthTotal(Number(payload.total || 0));
+    } catch (error) {
+      console.error(error);
+      setInvoicedMonthError("CoreBridge total unavailable");
+    }
+  }
+
   async function finishInvoicingHighlight() {
     const selectedCards = cards.filter((card) => invoicingHighlightedIds.includes(card.id));
     if (!selectedCards.length) return;
@@ -8274,18 +8292,7 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
       notes: ""
     })));
     setInvoicingHighlightMode(false);
-    setInvoicedMonthTotal(null);
-    setInvoicedMonthError("");
-    try {
-      const month = getLocalTodayIso().slice(0, 7);
-      const response = await fetch(`/api/wip-board/invoiced-month-total?month=${encodeURIComponent(month)}`);
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || "Could not load this month's invoiced total.");
-      setInvoicedMonthTotal(Number(payload.total || 0));
-    } catch (error) {
-      console.error(error);
-      setInvoicedMonthError("CoreBridge month total unavailable");
-    }
+    refreshInvoicedMonthTotal();
   }
 
   function updateInvoicingDocumentRow(id, field, value) {
@@ -8527,6 +8534,8 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
     .filter((card) => invoicingHighlightedIds.includes(card.id))
     .reduce((total, card) => total + parseWipMoney(card.preTaxTotal), 0);
   const invoicingDocumentTotal = (invoicingDocument || []).reduce((total, row) => total + Number(row.value || 0), 0);
+  const invoiceSelectionActive = countMode || invoicingHighlightMode || countedCardIds.length > 0 || invoicingHighlightedIds.length > 0;
+  const invoiceSelectionTotal = invoicingHighlightMode || invoicingHighlightedIds.length > 0 ? invoicingHighlightedTotal : countedTotal;
   const multiDayCard = cards.find((card) => card.id === multiDayCardId);
   const detailCard = cards.find((card) => card.id === detailCardId);
 
@@ -8574,23 +8583,18 @@ function WipPage({ currentUser, onLogout, notifications, users = [] }) {
             </div>
           </div>
           {uploadMessage ? <p className="wip-upload-message">{uploadMessage}</p> : null}
-          {countMode || countedCardIds.length ? (
-            <div className="wip-count-summary">
-              <strong>{countMode ? "Click cards to count value" : "Count value"}</strong>
-              <span>{countedCardIds.length} cards</span>
-              <b>{formatProFormaMoney(countedTotal)}</b>
-              {countedCardIds.length ? <button type="button" onClick={() => setCountedCardIds([])}>Reset</button> : null}
-            </div>
-          ) : null}
-          {invoicingHighlightMode || invoicingHighlightedIds.length ? (
-            <div className="wip-count-summary wip-invoicing-summary">
-              <strong>{invoicingHighlightMode ? "Select jobs to invoice" : "Jobs selected for invoicing"}</strong>
-              <span>{invoicingHighlightedIds.length} cards</span>
-              <b>{formatProFormaMoney(invoicingHighlightedTotal)}</b>
-              {invoicingHighlightedIds.length ? <button type="button" onClick={finishInvoicingHighlight}>Finish</button> : null}
-              {invoicingHighlightedIds.length ? <button type="button" onClick={() => setInvoicingHighlightedIds([])}>Reset</button> : null}
-            </div>
-          ) : null}
+          <div className="wip-invoice-overview">
+            <span><small>Currently invoiced</small><strong>{invoicedMonthTotal === null ? (invoicedMonthError || "Loading...") : formatProFormaMoney(invoicedMonthTotal)}</strong></span>
+            {invoiceSelectionActive ? <span><small>To invoice (selected)</small><strong>{formatProFormaMoney(invoiceSelectionTotal)}</strong></span> : null}
+            {invoiceSelectionActive ? <span><small>Total invoiced for the month</small><strong>{invoicedMonthTotal === null ? "-" : formatProFormaMoney(invoicedMonthTotal + invoiceSelectionTotal)}</strong></span> : null}
+            {invoicingHighlightedIds.length ? <button type="button" className="primary-button" onClick={finishInvoicingHighlight}>Finish</button> : null}
+            {countedCardIds.length || invoicingHighlightedIds.length ? (
+              <button type="button" className="ghost-button" onClick={() => {
+                setCountedCardIds([]);
+                setInvoicingHighlightedIds([]);
+              }}>Reset</button>
+            ) : null}
+          </div>
           <div className="wip-tabs">
             {[
               { id: "wip", label: "WIP" },
