@@ -17744,10 +17744,6 @@ async function startServer() {
       console.log(`Installation board server running on http://${HOST}:${PORT}`);
       console.log(`Installation board data file: ${getDataFile()}`);
       warmCoreBridgeMonthlyInvoiceCache();
-      const wipRefreshTimer = setTimeout(() => refreshCoreBridgeWipSnapshot(), 30000);
-      if (typeof wipRefreshTimer.unref === "function") wipRefreshTimer.unref();
-      const wipRefreshInterval = setInterval(() => refreshCoreBridgeWipSnapshot(), 5 * 60 * 1000);
-      if (typeof wipRefreshInterval.unref === "function") wipRefreshInterval.unref();
       resolve(server);
     });
   });
